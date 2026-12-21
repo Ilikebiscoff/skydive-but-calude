@@ -66,10 +66,49 @@ async def main():
             hw=h.claude_window(pc); u.ShowWindow(hw,6); await asyncio.sleep(1); print('minimised ->',h.claude_window(pc))
             u.ShowWindow(hw,9)
             tx,_,_=await call('use_screen',{'number':1}); ok('use_screen','Now using screen 1' in tx); await call('use_screen',{'number':0})
+            # ---- each on our own monitor: left half is yours, right half is Claude's
+            subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im msedge.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
+            h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(2.5)
+            ok('bar sits on your screen', pc.rect(bar())[0]<512-330, pc.rect(bar()))
+            u.ShowWindow(h.claude_window(pc),6)
+            mine=Path('mine.txt').resolve(); mine.write_text(''); subprocess.Popen(['notepad.exe',str(mine)]); await asyncio.sleep(2)
+            me=u.GetForegroundWindow(); u.SetWindowPos(me,None,0,0,500,400,0x14); pc.mouse(200,200,'left',False,False,None); await asyncio.sleep(.5)
+            import threading, collections
+            seen=collections.Counter(); moved=[0]; run=[True]
+            def watch():
+                P=pc.w.POINT(); 
+                while run[0]:
+                    f=u.GetForegroundWindow(); seen['mine' if f==me else pc.info(f).exe if f else 'none']+=1; u.GetCursorPos(ctypes.byref(P)); moved[0]+=abs(P.x-200)+abs(P.y-200)>3; time.sleep(.01)
+            def report(n):
+                tot=sum(seen.values()); x=f"focus {dict(seen)}, mouse moved in {moved[0]} of {tot}"; seen.clear(); moved[0]=0; return x
+            threading.Thread(target=watch,daemon=True).start()
+            tx,d,_=await do({'op':'open','name':'calculator'}); print('  open:',report(0)); ok('apart: app opens on Claude screen', pc.rect(next((x for x in pc.all() if 'calc' in pc.info(x).exe),me))[0]>=500,(f'{d:.1f}s',tx[:80]))
+            ok('apart: you keep the focus',u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()).title); report(0)
+            tx,d,_=await do({'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); st=(sum(v for k,v in seen.items() if k!='mine'),moved[0]); ok('apart: calculator without touching your mouse','15' in tx2 and st==(0,0),(f'{d:.1f}s',report(0),tx2[:300]))
+            other=Path('other.txt').resolve(); other.write_text(''); subprocess.Popen(['notepad.exe',str(other)]); await asyncio.sleep(1.5); o=u.GetForegroundWindow(); u.SetWindowPos(o,None,530,20,470,400,0x14); pc.focus(me); await asyncio.sleep(.5); report(0)
+            # you keep typing while Claude types too
+            def me_typing():
+                for i in range(40):
+                    pc2.type(str(i%10)); time.sleep(.05)
+            pc2=pc; th=threading.Thread(target=me_typing); th.start()
+            tx,d,_=await do({'op':'type','text':'written by Claude'}); th.join(); st=(sum(v for k,v in seen.items() if k!='mine'),moved[0]); print('  type:',report(0),tx[:300])
+            pc.key(['ctrl'],'s'); await asyncio.sleep(1); ok('apart: both type at once', mine.read_text()=='0123456789'*4 and 'written by Claude' in tx and st==(0,0),(mine.read_text(),))
+            tx,d,_=await do({'op':'key','keys':'ctrl+s'}); await asyncio.sleep(.7); ok('apart: borrows, then gives back',other.read_text()=='written by Claude' and u.GetForegroundWindow()==me,(repr(other.read_text()),report(0),tx[:100]))
+            tx,d,_=await do({'op':'click','name':'File'},{'op':'click','name':'Exit'}); await asyncio.sleep(.5); ok('apart: menus',not u.IsWindow(o) and u.GetForegroundWindow()==me,(report(0),tx[:200]))
+            page=Path('p.html').resolve(); page.write_text('<title>Form</title><h1>Form page</h1><input aria-label="Your name" id=a onkeydown="if(event.key==&quot;Enter&quot;)r.textContent=&quot;entered &quot;+a.value"><button onclick="r.textContent=&quot;hi &quot;+a.value">Greet</button><p id=r>none</p><div style="height:3000px">tall</div><button>Bottom button</button>')
+            import http.server,functools; web=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(page.parent))); threading.Thread(target=web.serve_forever,daemon=True).start()
+            tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Form page','seconds':15}); ok('apart: browser opens',"found Form page" in tx and u.GetForegroundWindow()==me,(f'{d:.1f}s',report(0),tx[:200]))
+            tx,d,_=await do({'op':'click','name':'Your name'},{'op':'type','text':'Sam'},{'op':'click','name':'Greet'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: web form','hi Sam' in tx2 and u.GetForegroundWindow()==me,(report(0),tx[:200]))
+            tx,d,_=await do({'op':'click','name':'Your name'},{'op':'key','keys':'enter'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: Enter on a web page','entered Sam' in tx2,(report(0),))
+            tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300])
+            run[0]=False; h.save_settings(screens=None,screen=0)
     t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),40),f'{time.time()-t:.0f}s')
 async def guard(): await asyncio.wait_for(main(),300)
 try: asyncio.run(guard())
-except BaseException: bad+=1; traceback.print_exc(file=sys.stdout)
+except BaseException as e:
+    bad+=1; x=e
+    while getattr(x,'exceptions',None): x=x.exceptions[0]
+    print('CRASH',''.join(traceback.format_exception(x))[-1500:])
 try:  # what the bar and drawings look like
     h.Ears.start=lambda s:None; h.Bar.native=staticmethod(lambda *a,**k:None); b=h.Bar(); b.alone=-99
     b.s.ui.put(('voice','graphics card')); b.root.after(800,lambda:b.draw([('arrow',(500,300,560,330),'Press this'),('box',(200,200,330,240),'Then this')],9))

@@ -167,6 +167,8 @@ def inside(box, x, y):
 
 def screens():
     """Every monitor as (left, top, right, bottom)."""
+    if settings().get("screens"):  # for testing: pretend these are the monitors
+        return [tuple(b) for b in settings()["screens"]]
     import mss
     with (mss.MSS() if hasattr(mss, "MSS") else mss.mss()) as m:
         every = [(d["left"], d["top"], d["left"] + d["width"], d["top"] + d["height"])
@@ -198,6 +200,7 @@ class Item:
     rect: tuple = (0, 0, 0, 0)  # left, top, right, bottom
     password: bool = False
     exe: str = ""
+    el: object = dataclasses.field(default=None, repr=False, compare=False)
 
     @property
     def centre(self):
@@ -222,9 +225,11 @@ class Shared:
         self.last_speech = 0.0
         self.transcribing = 0
         self.lock = threading.Lock()
-        self.last_user = 0.0     # last time the person moved the mouse or typed
+        self.any_user = 0.0      # last time the person moved the mouse or typed
+        self.last_user = 0.0     # the same, but only where it gets in Claude's way
         self.steps = 0
         self.box = None          # the one screen Claude may use, or None for all
+        self.apart = False       # True when the person has another monitor to themselves
         self.ui = queue.Queue()  # (kind, data) messages for the window
 
     def quiet(self):
@@ -343,7 +348,8 @@ class Hands:
             raise Refused("The user pressed stop. Do nothing more until they ask for something new.")
 
     def my_turn(self):
-        """Give way while the person is using the mouse or keyboard."""
+        """Give way while the person is using the mouse or keyboard (on Claude's screen, if it
+        has its own: last_user only counts that)."""
         told, end = False, time.time() + 120
         while time.time() - self.s.last_user < 0.8:
             self.check_stop()
@@ -408,6 +414,7 @@ class Hands:
             raise Refused(f"Unknown action: {op}")
         done = fn(a)
         self.dirty = True
+        self.pc.hand_back()
         self.s.ui.put(("status", f"Claude {done}"))
         log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
         return done
@@ -445,14 +452,15 @@ class Hands:
             if it:  # things may have moved while the question was up
                 it, (x, y) = self.locate(a)
         self.check_stop()
-        self.pc.mouse(x, y, a.get("button", "left"), bool(a.get("double")), MOUSE == "slow",
-                      self.check_stop)
+        self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
+                      bool(a.get("real")), self.check_stop)
         return f"clicked {names[0] if names else 'that spot'}"
 
     def op_type(self, a):
         text = a.get("text") or ""
         where = {k: a[k] for k in ("id", "name", "x", "y") if a.get(k) is not None}
         if where:
+            where["real"] = a.get("real")
             self.op_click(where)
             time.sleep(0.05)
         win, f = self.pc.front(), self.pc.focused()
@@ -464,15 +472,9 @@ class Hands:
             raise Refused("Running commands is blocked. Use open for apps.")
         if "\n" in text and f and f.kind not in TYPING:
             raise Refused("No text box is selected. Click one first.")
-        if a.get("clear"):
-            self.pc.key(["ctrl"], "a")
-            if not text:
-                self.pc.key([], "delete")
-        for i in range(0, len(text), 60):
-            self.check_stop()
-            self.pc.type(text[i:i + 60])
+        self.pc.write(text, bool(a.get("clear")), win.hwnd, bool(a.get("real")), self.check_stop)
         if a.get("enter"):
-            self.op_key({"keys": "enter"})
+            self.op_key({"keys": "enter", "real": a.get("real")})
         return f"typed {len(text)} characters"
 
     def op_key(self, a):
@@ -499,7 +501,7 @@ class Hands:
         if key == "delete" and "shift" in mods:
             self.confirm(f"Let Claude permanently delete what's selected in {win.title[:60]}?")
             self.pc.focus(win.hwnd)
-        self.pc.key(mods, key)
+        self.pc.press(mods, key, win.hwnd, bool(a.get("real")))
         return f"pressed {a['keys']}"
 
     def op_scroll(self, a):
@@ -523,6 +525,7 @@ class Hands:
                 problem = f"\nStopped at {a.get('op')}: {type(e).__name__}: {e}"
                 log(f"ERROR in {a.get('op')}: {type(e).__name__}: {e}")
                 break
+        self.pc.hand_back(final=True)
         if self.s.stop.is_set():
             return [f"Stopped by the user. Done before that: {'; '.join(done) or 'nothing'}."]
         self.pc.settle()
@@ -646,6 +649,11 @@ class PC:
             ("FindWindowW", w.HWND, [w.LPCWSTR, w.LPCWSTR]),
             ("AttachThreadInput", w.BOOL, [w.DWORD, w.DWORD, w.BOOL]),
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
+            ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
+            ("GetAncestor", w.HWND, [w.HWND, w.UINT]), ("IsWindow", w.BOOL, [w.HWND]),
+            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]),
+            ("ScreenToClient", w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
+            ("MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
             ("SetWindowPos", w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                       ctypes.c_int, w.UINT]),
         ]:
@@ -663,11 +671,14 @@ class PC:
         self._inputs()
         self.mss = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
         self.exes, self.warmed = {}, collections.Counter()
+        self.caret, self.caret_hwnd = None, None  # the box Claude is typing in, on its own screen
+        self.yours = None                         # the window you were using
+        self.UIA = None
         self.apps = None
 
         comtypes.client.GetModule("UIAutomationCore.dll")
         from comtypes.gen import UIAutomationClient as UIA
-        self.point = UIA.tagPOINT
+        self.point, self.UIA = UIA.tagPOINT, UIA
         try:  # the newer version can give up on an app that has frozen, instead of freezing too
             self.a = comtypes.CoCreateInstance(UIA.CUIAutomation8._reg_clsid_,
                                                interface=UIA.IUIAutomation2,
@@ -793,7 +804,7 @@ class PC:
 
     def target(self):
         h = self.u.GetForegroundWindow()
-        if h and self.pid(h) not in self.ours() and self.here(h):
+        if h and not self.s.apart and self.pid(h) not in self.ours() and self.here(h):
             i = self.info(h)
             if i.exe not in SKIP and i.cls not in SHELL:
                 return i
@@ -829,6 +840,8 @@ class PC:
     def front(self):
         """The app being worked on, brought forward if our bar has the focus."""
         win = self.target()
+        if self.s.apart:  # working in the background, so nothing needs to come forward
+            return win
         if self.u.GetForegroundWindow() != win.hwnd:
             self.focus(win.hwnd)
             if self.u.GetForegroundWindow() != win.hwnd:
@@ -886,7 +899,7 @@ class PC:
         password = bool(getattr(el, pre + "IsPassword"))
         return Item(KINDS.get(getattr(el, pre + "ControlType"), "Item"),
                     getattr(el, pre + "Name") or "", "" if password else value,
-                    (r.left, r.top, r.right, r.bottom), password)
+                    (r.left, r.top, r.right, r.bottom), password, el=el)
 
     def scan(self, hwnd):
         pid, roots = self.pid(hwnd), [hwnd]
@@ -931,6 +944,12 @@ class PC:
             return None
 
     def focused(self):
+        if self.s.apart:  # not yours: the box Claude last clicked
+            try:
+                ok = self.caret and self.caret_hwnd == self.target().hwnd
+                return self.item(self.caret, cached=False) if ok else None
+            except Exception:
+                return None
         try:
             return self.item(self.a.GetFocusedElement(), cached=False)
         except Exception:
@@ -960,16 +979,16 @@ class PC:
 
     def settle(self, limit=0.8):
         """Wait until the screen stops changing, instead of a fixed pause."""
-        import numpy as np
+        from PIL import ImageChops, ImageStat
         end, last, same, area = time.time() + limit, None, 0, self.area()
         while time.time() < end:
             try:
-                now = np.asarray(self._grab(area).resize((64, 36)).convert("L"),
-                                 dtype=np.int16)
+                now = self._grab(area).resize((64, 36)).convert("L")
             except Exception:
                 time.sleep(0.2)
                 return
-            same = same + 1 if last is not None and np.abs(now - last).mean() < 0.4 else 0
+            still = last and ImageStat.Stat(ImageChops.difference(now, last)).mean[0] < 0.4
+            same = same + 1 if still else 0
             if same >= 2:
                 return
             last = now
@@ -1021,9 +1040,214 @@ class PC:
 
     def wheel(self, hwnd, n):
         l, t, r, b = self.rect(hwnd)
+        if self.s.apart:
+            x, y = (l + r) // 2, (t + b) // 2
+            self.u.PostMessageW(self.child_at(hwnd, x, y), 0x020A, ((n * 120) & 0xFFFF) << 16,
+                                self.pack(x, y))
+            return
         self.mouse((l + r) // 2, (t + b) // 2, "none", False, False, None)
         time.sleep(0.02)
         self.send([self.mev(0x0800, data=n * 120)])
+
+    # ----- working on Claude's own screen, without your mouse or keyboard -----
+    @staticmethod
+    def pack(x, y):
+        return (int(y) & 0xFFFF) << 16 | int(x) & 0xFFFF
+
+    def child_at(self, hwnd, x, y):
+        """The innermost window at this point, which is the one that wants the message."""
+        while True:
+            p = self.w.POINT(int(x), int(y))
+            self.u.ScreenToClient(hwnd, self.c.byref(p))
+            child = self.u.RealChildWindowFromPoint(hwnd, p)
+            if not child or child == hwnd:
+                return hwnd
+            hwnd = child
+
+    def pattern(self, el, number, kind):
+        try:
+            p = el.GetCurrentPattern(number)
+            return p.QueryInterface(getattr(self.UIA, kind)) if p else None
+        except Exception:
+            return None
+
+    def poke(self, el, kind, double):
+        """Press something through Windows' accessibility tools. True if that worked."""
+        def tries():
+            if kind in ("Edit", "Document"):
+                return
+            if kind == "CheckBox":
+                yield 10015, "IUIAutomationTogglePattern", "Toggle"
+            if kind in ("Radio", "Tab", "TreeItem") or (kind in ("ListItem", "DataItem") and not double):
+                yield 10010, "IUIAutomationSelectionItemPattern", "Select"
+            if kind in ("ComboBox", "MenuItem", "SplitButton"):
+                yield 10005, "IUIAutomationExpandCollapsePattern", "Expand"
+            yield 10000, "IUIAutomationInvokePattern", "Invoke"
+            yield 10015, "IUIAutomationTogglePattern", "Toggle"
+            yield 10005, "IUIAutomationExpandCollapsePattern", "Expand"
+        for number, face, act in tries():
+            p = self.pattern(el, number, face)
+            if not p:
+                continue
+            try:
+                if act == "Expand":
+                    state = p.CurrentExpandCollapseState
+                    if state == 3:  # nothing to open
+                        continue
+                    if state == 1:
+                        p.Collapse()
+                        return True
+                getattr(p, act)()
+                return True
+            except Exception as e:
+                if getattr(e, "hresult", 0) & 0xFFFFFFFF == 0x80131505:
+                    return True  # it was pressed, but opened a box that kept it busy
+                log(f"{act}: {type(e).__name__}: {str(e)[:80]}")
+        return False
+
+    def click(self, it, x, y, button, double, hwnd, real, check):
+        if not self.s.apart:
+            return self.mouse(x, y, button, double, MOUSE == "slow", check)
+        el, kind = (it.el, it.kind) if it else (None, "")
+        if el is None:  # clicked by position: find out what's there
+            under = self.at(x, y)
+            el, kind = (under.el, under.kind) if under else (None, "")
+        self.caret, self.caret_hwnd = (el if kind in TYPING else None), hwnd
+        if real:
+            return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check))
+        if button == "left" and el is not None and kind != "Text" and self.poke(el, kind, double):
+            return None
+        target = self.child_at(hwnd, x, y)
+        p = self.w.POINT(int(x), int(y))
+        self.u.ScreenToClient(target, self.c.byref(p))
+        at = self.pack(p.x, p.y)
+        down, up, held = (0x204, 0x205, 2) if button == "right" else (0x201, 0x202, 1)
+        self.u.PostMessageW(target, 0x200, 0, at)
+        for n in range(2 if double else 1):
+            self.u.PostMessageW(target, down + 2 if n else down, held, at)
+            self.u.PostMessageW(target, up, 0, at)
+        time.sleep(0.05)
+        return None
+
+    def write(self, text, clear, hwnd, real, check):
+        def keys():
+            if clear:
+                self.key(["ctrl"], "a")
+                if not text:
+                    self.key([], "delete")
+            for i in range(0, len(text), 60):
+                check()
+                self.type(text[i:i + 60])
+        if not self.s.apart:
+            return keys()
+        el = self.caret if self.caret_hwnd == hwnd else None
+        if el is None:  # nothing clicked yet: if there's one obvious box, use it
+            boxes = [i for i in self.scan(hwnd) if i.kind in ("Edit", "Document") and not i.password]
+            if len(boxes) == 1:
+                el = boxes[0].el
+                self.caret, self.caret_hwnd = el, hwnd
+        if el is not None and not real:
+            p = self.pattern(el, 10002, "IUIAutomationValuePattern")
+            try:
+                if p and not p.CurrentIsReadOnly:
+                    old = "" if clear else (p.CurrentValue or "")
+                    want = old + text
+                    p.SetValue(want)
+                    time.sleep(0.05)
+                    if self.same(p.CurrentValue, want):
+                        return None
+                    p.SetValue(old)
+            except Exception as e:
+                log(f"SetValue: {type(e).__name__}: {str(e)[:80]}")
+
+        def go():
+            if el is not None:
+                try:
+                    el.SetFocus()
+                except Exception:
+                    pass
+                time.sleep(0.05)
+            keys()
+        return self.borrow(hwnd, go)
+
+    @staticmethod
+    def same(a, b):
+        return re.sub(r"\s+", " ", a or "").strip() == re.sub(r"\s+", " ", b).strip()
+
+    def press(self, mods, key, hwnd, real):
+        if not self.s.apart:
+            return self.key(mods, key)
+        el = self.caret if self.caret_hwnd == hwnd else None
+        if not mods and not real:  # plain keys can be posted straight to the window
+            target = 0
+            try:
+                target = el.CurrentNativeWindowHandle if el is not None else 0
+            except Exception:
+                pass
+            vk, web = VK[key], self.info(hwnd).cls.startswith(("Chrome_", "Mozilla"))
+            if target or web:
+                scan = self.u.MapVirtualKeyW(vk, 0) << 16 | 1
+                self.u.PostMessageW(target or hwnd, 0x100, vk, scan)
+                self.u.PostMessageW(target or hwnd, 0x101, vk, scan | 0xC0000000)
+                time.sleep(0.05)
+                return None
+
+        def go():
+            if el is not None:
+                try:
+                    el.SetFocus()
+                except Exception:
+                    pass
+                time.sleep(0.03)
+            self.key(mods, key)
+        return self.borrow(hwnd, go)
+
+    def borrow(self, hwnd, fn):
+        """For the few things that need the real mouse or keyboard: wait for a gap, do it, and
+        put everything back as it was."""
+        end = time.time() + 20
+        while time.time() - self.s.any_user < 0.6:
+            if self.s.stop.is_set():
+                raise Refused("The user pressed stop.")
+            if time.time() > end:
+                raise Refused("This step needs the real mouse or keyboard, and the user is busy "
+                              "using them. Try another way, or try again in a moment.")
+            time.sleep(0.03)
+        log("borrowed the mouse and keyboard")
+        spot, was = self.w.POINT(), self.u.GetForegroundWindow()
+        self.u.GetCursorPos(self.c.byref(spot))
+        self.focus(hwnd)
+        if self.u.GetForegroundWindow() != hwnd:
+            raise Refused("Couldn't bring that window forward.")
+        try:
+            return fn()
+        finally:
+            time.sleep(0.08)
+            self.mouse(spot.x, spot.y, "none", False, False, None)
+            if was and was != hwnd and self.u.IsWindow(was):
+                self.yours = was
+                self.hand_back()
+
+    def menu_open(self):
+        return any(self.info(h).cls == "#32768" for h in self.all())
+
+    def hand_back(self, final=False):
+        """If a window on Claude's screen came to the front, give the focus back to yours."""
+        if not self.s.apart:
+            return
+        h = self.u.GetForegroundWindow()
+        if h and not self.here(h):
+            self.yours = h  # you're in this one
+        elif h and self.yours and self.u.IsWindow(self.yours) and self.pid(h) not in self.ours() \
+                and time.time() - self.s.last_user > 0.8 and (final or not self.menu_open()):
+            self.focus(self.yours)
+
+    def raise_quietly(self, hwnd):
+        """Put a window on top of Claude's screen without giving it the focus."""
+        if self.u.IsIconic(hwnd):
+            self.u.ShowWindow(hwnd, 4)
+        for z in (-1, -2):  # to the top, then back to being a normal window
+            self.u.SetWindowPos(hwnd, z, 0, 0, 0, 0, 0x0013)
 
     def load_apps(self):
         try:
@@ -1044,8 +1268,13 @@ class PC:
             stem = i.exe.removesuffix(".exe")
             if self.workable(h) and (stem == want.replace(" ", "") or i.title.lower() == want
                             or i.title.lower().endswith("- " + want)):
-                self.focus(h)
-                self.bring_here(h)
+                if self.s.apart:
+                    if not self.here(h):  # that one's on your screen, so leave it alone
+                        continue
+                    self.raise_quietly(h)
+                else:
+                    self.focus(h)
+                    self.bring_here(h)
                 return i.title[:60]
         app = match_app(want, self.app_list())
         if not app:  # it may have been installed since Hands started
@@ -1057,7 +1286,10 @@ class PC:
                           + (f" Similar: {', '.join(near)}." if near else ""))
         before = self.u.GetForegroundWindow()
         subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + self.apps[app]])
-        self.bring_here(self._await_window(before))
+        new = self._await_window(before)
+        self.bring_here(new)
+        if new and self.s.apart:
+            self.raise_quietly(new)
         return app
 
     def app_list(self):
@@ -1068,8 +1300,33 @@ class PC:
 
     def url(self, url):
         before = self.u.GetForegroundWindow()
+        exe = self.browser() if self.s.apart else None
+        if exe:  # its own window, so it doesn't add a tab to yours
+            subprocess.Popen([exe, "--new-window", url], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            new = self._await_window(before, 10)
+            self.bring_here(new)
+            if new:
+                self.raise_quietly(new)
+            return
         os.startfile(url)
         self.bring_here(self._await_window(before, 2) or self.u.GetForegroundWindow())
+
+    @staticmethod
+    def browser():
+        """Your default browser, if it's one that takes --new-window (nearly all do)."""
+        import winreg
+        try:
+            path = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                prog = winreg.QueryValueEx(k, "ProgId")[0]
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command") as k:
+                exe = re.match(r'"([^"]+\.exe)"|(\S+\.exe)', winreg.QueryValueEx(k, "")[0], re.I)
+            exe = exe and (exe[1] or exe[2])
+            known = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe")
+            return exe if exe and os.path.basename(exe).lower() in known and os.path.exists(exe) else None
+        except OSError:
+            return None
 
     def _await_window(self, before, limit=6):
         """The window that comes forward, or the same one once its title changes."""
@@ -1451,8 +1708,8 @@ class Bar:
             put(h, -20, get(h, -20) | 0x80000 | 0x20 | 0x08000000 | 0x80)
 
     def place(self):
-        l, t, r, b = self.s.box or (0, 0, self.root.winfo_screenwidth(),
-                                    self.root.winfo_screenheight())
+        mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
+        l, t, r, b = mine[0]
         self.root.geometry(f"{self.w}x{self.h}+{l + (r - l - self.w) // 2}+{b - self.h - 70}")
 
     def say(self, text, fg=None):
@@ -1526,8 +1783,10 @@ class Bar:
         save_settings(screen=n)
         if n:
             l, t, r, b = self.s.box
-            self.draw([("box", (l + 12, t + 12, r - 12, b - 12), "Claude will only use this screen")], 2)
-        self.say(f"Claude will only use screen {n}." if n else "Claude can use all screens.")
+            self.draw([("box", (l + 12, t + 12, r - 12, b - 12), "Claude's screen")], 2)
+        self.say("Claude can use all screens, so it shares your mouse." if not n else
+                 f"Screen {n} is Claude's. The rest is yours, and so is the mouse." if len(every) > 1
+                 else "Claude will only use this screen.")
 
     # ----- talking -----
     def typed(self, _):
@@ -1552,7 +1811,16 @@ class Bar:
                     raise Refused("Claude is still busy.")
                 try:
                     post(CONTROL, "go")
-                    type_into_claude(self.pc, text)
+                    pc, spot = self.pc, self.pc.w.POINT()
+                    was = pc.u.GetForegroundWindow()
+                    pc.u.GetCursorPos(pc.c.byref(spot))
+                    try:
+                        type_into_claude(pc, text)
+                    finally:
+                        pc.mouse(spot.x, spot.y, "none", False, False, None)
+                        if was and pc.u.IsWindow(was):
+                            time.sleep(0.1)
+                            pc.focus(was)
                 finally:
                     self.turn.give()
                 self.s.ui.put(("status", f"Sent: “{text}”"))
@@ -1717,6 +1985,7 @@ def type_into_claude(pc, text):
     pc.focus(hwnd)
     if pc.u.GetForegroundWindow() != hwnd:
         raise Refused("Couldn't bring the Claude app to the front.")
+    # (your window and mouse are put back afterwards, by the caller)
     box, end = message_box(pc, hwnd), time.time() + 4
     while not box and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
@@ -1770,12 +2039,17 @@ class Server:
         """Get everything ready before Claude's first request."""
         self.here, self.bar, self.turn = Named("Server"), Named("VoiceBar"), Named("Input")
         self.here.create()
-        self.pool.submit(self._ready)
+        # Finish loading everything now. Windows can lock up if a library is loaded later, while
+        # another thread is waiting to hear from Claude.
+        self.pool.submit(self._ready).result()
         threading.Thread(target=self._poll, daemon=True).start()
         self._watch()
 
     def _ready(self):
         if self.hands is None:
+            from PIL import Image, ImageChops, ImageStat
+            assert ImageChops and ImageStat
+            Image.init()
             self.hands = Hands(PC(self.s), self.s)
             threading.Thread(target=self.hands.pc.load_apps, daemon=True).start()
 
@@ -1827,7 +2101,9 @@ class Server:
             if not data.flags & 1:
                 moved = last[0] is not None and abs(now[0] - last[0][0]) + abs(now[1] - last[0][1]) > 4
                 if msg != 0x200 or moved:
-                    self.s.last_user = time.time()
+                    self.s.any_user = time.time()
+                    if inside(self.s.box, *now) or not self.s.apart:
+                        self.s.last_user = time.time()
                     last[0] = now
                 elif last[0] is None:
                     last[0] = now
@@ -1846,7 +2122,10 @@ class Server:
                 if not self.bar.exists():  # it was closed with Quit: bring it back
                     self.s.ui.put(("open_bar", None))
             elif data.vkCode not in (16, 17, 18, 160, 161, 162, 163, 164, 165):
-                self.s.last_user = now
+                self.s.any_user = now
+                pc = self.hands and self.hands.pc
+                if not self.s.apart or (pc and pc.here(pc.u.GetForegroundWindow())):
+                    self.s.last_user = now
         mouse.Listener(win32_event_filter=on_mouse).start()
         keyboard.Listener(win32_event_filter=on_key).start()
 
@@ -1876,6 +2155,8 @@ class Server:
             return ["Not done: another Claude chat is using the PC. Try again in a moment."]
         try:
             self.s.box = saved_box()  # the bar's button can change it at any time
+            self.s.apart = bool(self.s.box) and len(screens()) > 1
+            self.hands.pc.hand_back()  # note which window is yours
             if name == "read_screen":
                 return [self.hands.wrap(lambda: self.hands.describe(full=True))]
             if name == "use_screen":
@@ -1900,7 +2181,8 @@ class Server:
         save_settings(screen=n)
         listing = "; ".join(f"{i}: {r - l}x{b - t} at ({l}, {t})" for i, (l, t, r, b)
                             in enumerate(every, 1))
-        return (f"Now using {'screen ' + str(n) if n else 'all screens'}. Screens: {listing}. "
+        alone = " You work there in the background; the user has the rest." if n and len(every) > 1 else ""
+        return (f"Now using {'screen ' + str(n) if n else 'all screens'}.{alone} Screens: {listing}. "
                 "Screen 1 is the main one; a smaller first number is further left.")
 
 
@@ -1926,6 +2208,8 @@ def serve():
         keys: Optional[str] = Field(None, description='key: like "ctrl+l"')
         url: Optional[str] = None
         double: Optional[bool] = None
+        real: Optional[bool] = Field(None, description="click, type or key: true only if doing it "
+                                     "the normal way had no effect. Uses the real mouse or keyboard")
         button: Optional[Literal["left", "right"]] = None
         direction: Optional[Literal["up", "down"]] = None
         amount: Optional[int] = Field(None, description="scroll: 1 to 30")
@@ -1973,7 +2257,8 @@ def serve():
 
     @mcp.tool(structured_output=False)
     async def use_screen(number: int):
-        """Keep to one monitor (1, 2...) or 0 for all. Only when the user asks."""
+        """Keep to one monitor (1, 2...), leaving the others, the mouse and the keyboard to the
+        user. 0 means all of them. Only when the user asks."""
         return await run("use_screen", {"number": number})
 
     mcp.run()

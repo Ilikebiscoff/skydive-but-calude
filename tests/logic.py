@@ -18,6 +18,12 @@ class Fake:
     def mouse(s,x,y,*a): s.ev.append(('click',x,y))
     def type(s,t): s.ev.append(('type',t))
     def key(s,m,k): s.ev.append(('key',m,k))
+    def click(s,it,x,y,*a): s.mouse(x,y)
+    def write(s,t,clear,*a):
+        if clear: s.key(['ctrl'],'a'); t or s.key([],'delete')
+        if t: s.type(t)
+    def press(s,m,k,*a): s.key(m,k)
+    def hand_back(s,final=False): pass
     def wheel(s,*a): s.ev.append(('wheel',a[1]))
     def launch(s,n): s.ev.append(('open',n)); return n
     def url(s,u): s.ev.append(('url',u))
