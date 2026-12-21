@@ -32,6 +32,7 @@ jobs:
           uv venv -q --python 3.12 .venv; uv pip install -r req.txt *> results\install.txt
           .venv\Scripts\python tests\logic.py *> results\logic.txt
           .venv\Scripts\python tests\e2e.py *> results\e2e.txt
+          Copy-Item "$env:USERPROFILE\.hands\frozen.log" results\frozen.txt -ErrorAction SilentlyContinue
           Copy-Item "$env:USERPROFILE\.hands\hands.log" results\log.txt -ErrorAction SilentlyContinue
       - name: save
         shell: bash

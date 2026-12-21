@@ -1887,6 +1887,15 @@ class Server:
         return self.pool.submit(self._call, name, args).result()
 
     def _call(self, name, args):
+        import faulthandler
+        with LOG.with_name("frozen.log").open("w") as f:  # if this call gets stuck, say where
+            faulthandler.dump_traceback_later(20, file=f)
+            try:
+                return self._work(name, args)
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+
+    def _work(self, name, args):
         self._ready()
         now = time.time()
         if self.s.stop.is_set():

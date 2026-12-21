@@ -26,7 +26,7 @@ async def main():
             await s.initialize(); print(f'server up in {time.time()-t:.1f}s')
             ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','look','show','use_screen'])
             async def call(n,a={}):
-                t=time.time(); res=await s.call_tool(n,a); tx=' '.join(c.text for c in res.content if c.type=='text')
+                t=time.time(); res=await asyncio.wait_for(s.call_tool(n,a),45); tx=' '.join(c.text for c in res.content if c.type=='text')
                 return tx, time.time()-t, [c for c in res.content if c.type=='image']
             do=lambda *a: call('do',{'actions':list(a)})
             ok('bar opens by itself', await wait(lambda: bar() and u.IsWindowVisible(bar()),30), pc.rect(bar()) if bar() else '')
