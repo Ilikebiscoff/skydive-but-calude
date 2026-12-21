@@ -2,17 +2,18 @@
 
 Talk to your Windows PC and Claude works it. Inspired by ChatGPT Skydive.
 
-Hands is an MCP server for the Claude desktop app, plus a small voice bar. You talk, and when you
-stop, the bar types everything you said into the Claude app. Claude then sees and controls the PC
+Hands is an MCP server for the Claude desktop app, plus a small pop-up. Press Ctrl+Alt+H and talk,
+and when you stop, it types everything you said into the Claude app. Claude then sees and controls the PC
 through Hands, using the app's own sign-in, with no API key.
 
-**Install:** sign in to the Claude desktop app, then download `Hands.bat` and double-click it. The
-first run downloads about 2.5 GB. The voice bar opens whenever the Claude app does.
+**Install:** sign in to the Claude desktop app, then download `Hands.bat` and double-click it. A
+setup window shows its progress. The first run downloads about 2.5 GB.
 
 | Control | What it does |
 |---|---|
-| Ctrl+Alt+H | Mic on or off (also brings the bar back after Quit) |
-| Esc twice, Stop, or say "stop" | Stop |
+| Ctrl+Alt+H | Open the pop-up and talk. Press again to send straight away |
+| Esc | Hide the pop-up |
+| Esc twice, or Stop | Stop what Claude is doing |
 | Move the mouse | Take over; Claude waits |
 | Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
 
