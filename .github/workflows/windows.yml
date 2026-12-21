@@ -12,6 +12,8 @@ jobs:
         continue-on-error: true
         run: |
           mkdir results -Force | Out-Null
+          New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+          Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord
           irm https://astral.sh/uv/install.ps1 | iex
           $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
           (Get-Content hands_win.py) | Select-Object -First 16 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt

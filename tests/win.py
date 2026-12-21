@@ -74,7 +74,7 @@ def worker():
     subprocess.run('taskkill /f /im notepad.exe', shell=True, capture_output=True)
     @check('launch calculator and use it')
     def _():
-        r = do({'op':'open','name':'calculator'}, {'op':'click','name':'Seven'}, {'op':'click','name':'Plus'}, {'op':'click','name':'Eight'}, {'op':'click','name':'Equals'})
+        r = do({'op':'open','name':'calculator'}, {'op':'click','name':'7'}, {'op':'click','name':'Add'}, {'op':'click','name':'8'}, {'op':'click','name':'Equals'})
         assert '15' in H.describe(True), r; return r[:300]
     @check('browser: open a page')
     def _():
