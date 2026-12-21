@@ -7,27 +7,32 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: setup with Hands.bat, like a double-click
+      - name: Hands.bat, like a double-click
         shell: pwsh
         continue-on-error: true
         run: |
           mkdir results -Force | Out-Null
+          New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+          Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord
           New-Item -ItemType Directory -Force "$env:APPDATA\Claude" | Out-Null
           Set-Content "$env:APPDATA\Claude\claude_desktop_config.json" '{"mcpServers":{"other":{"command":"x"}},"keep":true}'
-          $d = New-Item -ItemType Directory -Force "C:\with space (1)"; Copy-Item Hands.bat "$d\Hands (1).bat"
-          Set-Content nul.txt ""
+          $d = New-Item -ItemType Directory -Force "C:\with space (1)"; Copy-Item Hands.bat "$d\Hands (1).bat"; Set-Content nul.txt ""
           $p = Start-Process -FilePath "$d\Hands (1).bat" -PassThru -NoNewWindow -Wait -RedirectStandardOutput results\bat.txt -RedirectStandardError results\bat_err.txt -RedirectStandardInput nul.txt
           "exit $($p.ExitCode)" | Add-Content results\bat.txt
-          Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" | Set-Content results\config.json
-      - name: use it like the Claude app
+      - name: stand-in Claude app
+        shell: bash
+        continue-on-error: true
+        run: mkdir tmpe && cd tmpe && npm init -y >/dev/null && npm i electron >/dev/null 2>&1; node node_modules/electron/install.js; cp -r node_modules/electron/dist ../fake && mv ../fake/electron.exe ../fake/claude.exe
+      - name: use it
         shell: pwsh
         continue-on-error: true
         run: |
-          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
-          uv venv -q --python 3.12 .venv; uv pip install -q "mcp>=1.10,<2"
-          $env:PYTHONUTF8 = "1"
-          .venv\Scripts\python tests\mcp_win.py *> results\mcp.txt
-          Copy-Item "$env:LOCALAPPDATA\Hands\hands.log" results\hands_log.txt -ErrorAction SilentlyContinue
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"; $env:PYTHONUTF8 = "1"
+          uv export --script hands.py --no-hashes -q -o req.txt
+          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt
+          .venv\Scripts\python tests\logic.py *> results\logic.txt
+          .venv\Scripts\python tests\e2e.py *> results\e2e.txt
+          Copy-Item "$env:USERPROFILE\.hands\hands.log" results\log.txt -ErrorAction SilentlyContinue
       - name: save
         shell: bash
         run: |
