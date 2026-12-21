@@ -863,9 +863,16 @@ class PC:
         l, t, r, b = self.rect(hwnd)
         return inside(self.s.box, (l + r) // 2, (t + b) // 2)
 
+    def contained(self, hwnd):
+        """Is (nearly) all of this window on Claude's screen?"""
+        (l, t, r, b), box = self.rect(hwnd), self.s.box
+        wide = min(r, box[2]) - max(l, box[0])
+        tall = min(b, box[3]) - max(t, box[1])
+        return wide > 0 and tall > 0 and wide * tall >= 0.9 * (r - l) * (b - t)
+
     def bring_here(self, hwnd):
         """Move a window onto the chosen screen if it opened somewhere else."""
-        if not hwnd or self.here(hwnd):
+        if not hwnd or not self.s.box or self.contained(hwnd):
             return
         full = self.u.IsZoomed(hwnd)
         if full:
@@ -1347,6 +1354,7 @@ class PC:
                 if self.s.apart:
                     if not self.here(h):  # that one's on your screen, so leave it alone
                         continue
+                    self.bring_here(h)
                     self.raise_quietly(h)
                 else:
                     self.focus(h)
