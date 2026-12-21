@@ -28,8 +28,8 @@ jobs:
         continue-on-error: true
         run: |
           $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"; $env:PYTHONUTF8 = "1"
-          uv export --script hands.py --no-hashes -q -o req.txt
-          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt
+          (Get-Content hands.py) | Select-Object -First 17 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
+          uv venv -q --python 3.12 .venv; uv pip install -r req.txt *> results\install.txt
           .venv\Scripts\python tests\logic.py *> results\logic.txt
           .venv\Scripts\python tests\e2e.py *> results\e2e.txt
           Copy-Item "$env:USERPROFILE\.hands\hands.log" results\log.txt -ErrorAction SilentlyContinue
