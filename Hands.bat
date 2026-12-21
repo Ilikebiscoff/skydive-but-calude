@@ -1849,8 +1849,10 @@ class Bar:
         self.hide_at = None
         self.reveal(True)
         if focus:
-            self.root.update_idletasks()
             self.entry.focus_force()
+            if self.pc and sys.platform == "win32":  # Windows can refuse the first time
+                self.pool.submit(self._focus, self.handle()[1].value)
+                self.root.after(150, lambda: self.mode == "panel" and self.entry.focus_force())
 
     def hide(self):
         self.mode, self.hide_at = "", None
@@ -1901,6 +1903,7 @@ class Bar:
         w, h = self.sizes[self.mode or "panel"]
         up = 70 if self.mode == "strip" else (b - t) // 6
         self.root.geometry(f"{w}x{h}+{l + (r - l - w) // 2}+{b - h - up}")
+        self.root.update_idletasks()  # move it now, or showing it forgets where it was going
 
     def say(self, text, fg=None):
         """Put a message wherever it will be seen."""
