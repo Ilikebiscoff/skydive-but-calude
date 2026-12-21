@@ -37,7 +37,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.3"
+VERSION = "2.4"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -88,6 +88,8 @@ STATUS = HOME / "status.json"    # server -> bar: what Claude is doing
 MARKS = HOME / "marks.json"      # server -> bar: things to draw on screen
 OPEN = HOME / "open.json"        # the Start menu shortcut -> bar: open the pop-up
 SETUP_LOG = HOME / "setup.log"
+READY = HOME / "ready"           # setup has finished, so Hands.exe can go straight to the pop-up
+EXTENSION = HOME / "Hands.mcpb"
 BAR_TITLE = "Hands voice bar"
 
 PROMPT = """These tools control the user's Windows PC. Be quick:
@@ -2613,49 +2615,45 @@ def claude_configs():
         found[0] / "claude_desktop_config.json"]
 
 
-def install(uv=None):
-    """Add Hands to the Claude app's settings, keeping everything already there."""
-    uv = uv or shutil.which("uv") or os.environ.get("UV")
-    if not uv:
-        sys.exit("Can't find uv.")
-    done = []
+def forget_old():
+    """Take out the entry that versions before 2.4 put in the Claude app's settings."""
     for config in claude_configs():
-        data = {}
-        if config.exists() and config.read_text(encoding="utf-8-sig").strip():
-            try:
-                data = json.loads(config.read_text(encoding="utf-8-sig"))
-                if not isinstance(data, dict):
-                    raise ValueError
-            except ValueError:
-                print(f"Skipped {config}, because it isn't valid JSON.")
-                continue
-            backup = config.with_suffix(".backup.json")
-            if not backup.exists():  # keep the original, not a copy of our own changes
-                shutil.copy(config, backup)
-        if not isinstance(data.get("mcpServers"), dict):
-            data["mcpServers"] = {}
-        data["mcpServers"]["hands"] = {
-            "command": uv, "args": ["run", "--script", str(Path(__file__).resolve()), "--mcp"]}
-        put_file(config, json.dumps(data, indent=2))
-        done.append(config)
-    return done
+        try:
+            data = json.loads(config.read_text(encoding="utf-8-sig"))
+            if data["mcpServers"].pop("hands", None):
+                put_file(config, json.dumps(data, indent=2))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
 
 
-def claude_running():
-    """Is the Claude app open? (Claude Code is a different program with the same name.)"""
-    cmd = (r"@(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -and "
-           r"$_.Path -notmatch '\\\.local\\|node_modules|claude-code|_bundled' }).Count")
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True,
-                         stdin=subprocess.DEVNULL, timeout=30, creationflags=0x08000000)
-    return out.stdout.strip() not in (b"", b"0")
+def extension(uv):
+    """Make a Claude extension that points at this copy of Hands. Claude keeps extensions
+    itself, so unlike an edit to its settings file, this can't get overwritten."""
+    import zipfile
+    manifest = {
+        "manifest_version": "0.3", "name": "hands", "display_name": "Hands",
+        "version": VERSION + ".0", "author": {"name": "Ilikebiscoff"},
+        "description": "Lets Claude see and control this Windows PC, with a voice pop-up.",
+        "server": {"type": "binary", "entry_point": "hands.txt", "mcp_config": {
+            "command": uv, "env": {},
+            "args": ["run", "--script", str(Path(__file__).resolve()), "--mcp"]}},
+        "tools": [{"name": n, "description": d} for n, d in (
+            ("read_screen", "List what's on screen"), ("do", "Click, type, open apps and more"),
+            ("look", "Take a screenshot"), ("show", "Point things out on screen"),
+            ("use_screen", "Choose which monitor Claude uses"))],
+        "compatibility": {"platforms": ["win32"]}}
+    with zipfile.ZipFile(EXTENSION, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        z.writestr("hands.txt", "Hands runs from the .hands folder in your user folder.\n")
+    return EXTENSION
 
 
 def shortcut(uv):
     """A Start menu entry that opens the pop-up."""
-    uvw = str(Path(uv).with_name("uvw.exe"))
+    app, uvw = HOME / "Hands.exe", Path(uv).with_name("uvw.exe")
     link = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Hands.lnk"
-    env = dict(os.environ, H_LINK=str(link), H_EXE=uvw if os.path.exists(uvw) else uv,
-               H_ARGS=f'run --script "{Path(__file__).resolve()}" --open')
+    env = dict(os.environ, H_LINK=str(link), H_EXE=str(app if app.exists() else uvw),
+               H_ARGS="" if app.exists() else f'run --script "{Path(__file__).resolve()}" --open')
     subprocess.run(["powershell", "-NoProfile", "-Command",
                     "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:H_LINK);"
                     "$s.TargetPath=$env:H_EXE;$s.Arguments=$env:H_ARGS;$s.Save()"],
@@ -2666,8 +2664,7 @@ def shortcut(uv):
 class Setup:
     """The setup window. It needs nothing installed, so it can show the downloads happening."""
     STEPS = ["Check for a newer version", "Download what Hands needs (about 2 GB)",
-             "Download the speech model (about 500 MB)", "Close the Claude app",
-             "Connect Hands to Claude"]
+             "Download the speech model (about 500 MB)", "Connect Hands to Claude"]
 
     def __init__(self):
         import tkinter as tk
@@ -2679,6 +2676,8 @@ class Setup:
         r = self.root = tk.Tk()
         r.title(f"Set up Hands {VERSION}")
         r.configure(bg=Bar.BG)
+        if (HOME / "hands.ico").exists():
+            r.iconbitmap(str(HOME / "hands.ico"))
         z = r.winfo_fpixels("1i") / 96
         w, h = int(520 * z), int(400 * z)
         r.geometry(f"{w}x{h}+{(r.winfo_screenwidth() - w) // 2}+{(r.winfo_screenheight() - h) // 3}")
@@ -2800,38 +2799,32 @@ class Setup:
         self.put("note", "Teaching it to listen. This runs on your PC, so your voice isn't uploaded.")
         speech = self.run("--speech") == 0
         self.put("step", 3)
-        if claude_running():
-            self.put("note", "Quit the Claude app: right-click its icon by the clock, then Quit. "
-                             "Setup carries on by itself.")
-            self.put("button", ("I've closed it", self.skip.set))
-            while claude_running() and not self.skip.is_set():
-                time.sleep(0.5)
-            self.put("button", ("", None))
-        still_open = claude_running()
-        self.put("step", 4)
-        if not install(self.uv):
-            raise RuntimeError("couldn't change the Claude app's settings.")
+        forget_old()
         shortcut(self.uv)
-        self.put("step", 5)
+        extension(self.uv)
+        self.connect()
+        server = Named("Server")
+        while not server.exists():  # only true once Claude has really started Hands
+            time.sleep(0.5)
+        READY.write_text(VERSION, encoding="utf-8")
+        self.put("step", 4)
         self.put("bar", 100)
-        self.put("note", ("All done, but Claude still looks open. Quit it from its icon by the clock, then "
-                          "open it again." if still_open else
-                          "All done. Open Claude, then press Ctrl+Alt+H and say what you want.")
+        self.put("note", "All done, Claude is connected. Press Ctrl+Alt+H and say what you want."
                  + ("" if speech else "\nSpeech didn't load, but you can still type."))
-        self.put("button", ("Open Claude", self.finish))
+        self.put("button", ("Finish", self.root.destroy))
         self.write("done")
 
-    def finish(self):
-        self.root.withdraw()
-        apps = start_apps()
-        name = match_app("claude", apps)
-        if name:
-            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + apps[name]])
-            self.root.destroy()
-            return
-        self.root.deiconify()
-        self.note.config(text="Couldn't find the Claude app. Get it from claude.com/download, sign in, "
-                              "then press Ctrl+Alt+H.")
+    def connect(self):
+        """Hand the extension to the Claude app, which asks before installing it."""
+        self.put("button", ("Ask Claude again", self.connect))
+        try:
+            os.startfile(EXTENSION)
+            self.put("note", "Claude should now ask about adding Hands. Click Install. "
+                             "This window notices by itself.")
+        except OSError as e:
+            self.write(f"extension: {e}")
+            self.put("note", "Open Claude and go to Settings, Extensions, Advanced settings, Install "
+                             f"Extension. Then choose {EXTENSION}")
 
 
 def main():

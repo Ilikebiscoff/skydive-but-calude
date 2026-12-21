@@ -6,8 +6,7 @@ sys.path.insert(0,'.'); import hands as h
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 R=Path('results').resolve(); SENT=Path('sent.txt').resolve(); SENT.write_text(''); bad=0
-cfg=json.loads((Path(os.environ['APPDATA'])/'Claude/claude_desktop_config.json').read_text()); srv=cfg['mcpServers']['hands']
-print('kept other settings:', cfg.get('keep'), list(cfg['mcpServers']))
+import zipfile; srv=json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']; print(srv)
 def ok(name, good, extra=''):
     global bad; bad+=not good; print(('PASS ' if good else 'FAIL ')+name, str(extra)[:900], flush=True)
 async def main():
