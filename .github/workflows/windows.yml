@@ -28,7 +28,7 @@ jobs:
           python tests\connect.py *> results\connect.txt
           taskkill /f /fi "WINDOWTITLE eq Set up Hands*" | Out-Null
           Start-Sleep 50
-          Start-Process "$d\Hands (1).exe"; Start-Sleep 12
+          Start-Process "$d\Hands (1).exe"; Start-Sleep 20; python snap.py results\app.png
           python -c "import ctypes;u=ctypes.windll.user32;print('second run opens the pop-up:',bool(u.IsWindowVisible(u.FindWindowW('TkTopLevel','Hands voice bar'))))" *>> results\connect.txt
           Copy-Item "$x\setup.log" results\setup.txt; dir $x | Out-String | Set-Content results\files.txt
           Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Hands.lnk" | Add-Content results\files.txt

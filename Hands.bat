@@ -1790,10 +1790,10 @@ def no_window(args):
                             stderr=subprocess.DEVNULL, cwd=str(HOME))
 
 
-def start_bar():
+def start_bar(*extra):
     try:
         HOME.mkdir(parents=True, exist_ok=True)
-        no_window([sys.executable, str(Path(__file__).resolve()), "--bar"])
+        no_window([sys.executable, str(Path(__file__).resolve()), "--bar", *extra])
     except OSError as e:
         log(f"bar: {e}")
 
@@ -1824,6 +1824,8 @@ class Bar:
         self.hooks()
         self.show("panel", focus=False)
         self.hide_at = time.time() + 12
+        if "--stay" in sys.argv:  # opened as an app, so stay until it's used or closed
+            self.root.after(400, lambda: self.summon(talk=False))
         self.root.after(100, self.pump)
         self.root.after(1000, self.check)
 
@@ -2300,7 +2302,7 @@ class Bar:
             if sys.platform == "win32":
                 self.server = self.server or Named("Server")
                 self.alone = 0 if self.server.exists() else getattr(self, "alone", 0) + 1
-                if self.alone > 45:
+                if self.alone > 45 and self.mode != "panel":
                     log("Claude closed, so the bar did too")
                     self.close()
                     return
@@ -2653,6 +2655,22 @@ def claude_configs():
         found[0] / "claude_desktop_config.json"]
 
 
+def opens_extensions():
+    """Has the Claude app registered itself for extension files?"""
+    import winreg
+    for path in (r".mcpb", r".mcpb\OpenWithProgids"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, path) as k:
+                if path == ".mcpb":
+                    if winreg.QueryValueEx(k, "")[0]:
+                        return True
+                elif winreg.QueryInfoKey(k)[1]:
+                    return True
+        except OSError:
+            pass
+    return False
+
+
 def forget_old():
     """Take out the entry that versions before 2.4 put in the Claude app's settings."""
     for config in claude_configs():
@@ -2854,15 +2872,19 @@ class Setup:
 
     def connect(self):
         """Hand the extension to the Claude app, which asks before installing it."""
-        self.put("button", ("Ask Claude again", self.connect))
         try:
+            if not opens_extensions():
+                raise OSError("nothing opens .mcpb files")
             os.startfile(EXTENSION)
             self.put("note", "Claude should now ask about adding Hands. Click Install. "
                              "This window notices by itself.")
+            self.put("button", ("Ask Claude again", self.connect))
         except OSError as e:
             self.write(f"extension: {e}")
-            self.put("note", "Open Claude and go to Settings, Extensions, Advanced settings, Install "
-                             f"Extension. Then choose {EXTENSION}")
+            self.put("note", "Open Claude, then click the button below and drag the Hands file it shows "
+                             "onto the Claude window. Click Install when Claude asks.")
+            self.put("button", ("Show the file", lambda: subprocess.Popen(
+                f'explorer.exe /select,"{EXTENSION}"')))
 
 
 def main():
@@ -2884,7 +2906,7 @@ def main():
         if Named("VoiceBar").exists():
             post(OPEN, True)
         else:
-            start_bar()
+            start_bar("--stay")
     else:
         try:
             Setup().root.mainloop()
