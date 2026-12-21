@@ -7,33 +7,27 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: tests
+      - name: setup with Hands.bat, like a double-click
         shell: pwsh
         continue-on-error: true
         run: |
           mkdir results -Force | Out-Null
-          New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
-          Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord
-          irm https://astral.sh/uv/install.ps1 | iex
-          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
-          (Get-Content hands_win.py) | Select-Object -First 16 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
-          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt *> results\install.txt
-          $env:PYTHONUTF8 = "1"
-          .venv\Scripts\python tests\logic.py *> results\logic.txt
-          .venv\Scripts\python tests\screens.py *> results\screens.txt
-          .venv\Scripts\python tests\win.py *> results\win.txt
-          Copy-Item "$env:LOCALAPPDATA\Hands\hands.log" results\hands_log.txt -ErrorAction SilentlyContinue
-      - name: bat
+          New-Item -ItemType Directory -Force "$env:APPDATA\Claude" | Out-Null
+          Set-Content "$env:APPDATA\Claude\claude_desktop_config.json" '{"mcpServers":{"other":{"command":"x"}},"keep":true}'
+          $d = New-Item -ItemType Directory -Force "C:\with space (1)"; Copy-Item Hands.bat "$d\Hands (1).bat"
+          Set-Content nul.txt ""
+          $p = Start-Process -FilePath "$d\Hands (1).bat" -PassThru -NoNewWindow -Wait -RedirectStandardOutput results\bat.txt -RedirectStandardError results\bat_err.txt -RedirectStandardInput nul.txt
+          "exit $($p.ExitCode)" | Add-Content results\bat.txt
+          Get-Content "$env:APPDATA\Claude\claude_desktop_config.json" | Set-Content results\config.json
+      - name: use it like the Claude app
         shell: pwsh
         continue-on-error: true
         run: |
-          Remove-Item "$env:USERPROFILE\.local\bin\uv*.exe" -Force -ErrorAction SilentlyContinue
-          Remove-Item "$env:LOCALAPPDATA\Hands" -Recurse -Force -ErrorAction SilentlyContinue
-          $d = New-Item -ItemType Directory -Force "C:\with space (1)"; Copy-Item Hands.bat "$d\Hands (1).bat"
-          Set-Content nul.txt ""
-          $p = Start-Process -FilePath "$d\Hands (1).bat" -PassThru -NoNewWindow -RedirectStandardOutput results\bat.txt -RedirectStandardError results\bat_err.txt -RedirectStandardInput nul.txt
-          $p.WaitForExit(200000) | Out-Null; if (!$p.HasExited) { "STILL RUNNING (waiting for sign-in)" | Add-Content results\bat_state.txt; taskkill /t /f /pid $p.Id }
-          Get-ChildItem "$env:LOCALAPPDATA\Hands" | Out-String | Set-Content results\bat_files.txt
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+          uv venv -q --python 3.12 .venv; uv pip install -q "mcp>=1.10,<2"
+          $env:PYTHONUTF8 = "1"
+          .venv\Scripts\python tests\mcp_win.py *> results\mcp.txt
+          Copy-Item "$env:LOCALAPPDATA\Hands\hands.log" results\hands_log.txt -ErrorAction SilentlyContinue
       - name: save
         shell: bash
         run: |
