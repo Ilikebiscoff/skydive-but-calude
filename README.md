@@ -6,8 +6,13 @@ Hands is an MCP server for the Claude desktop app, plus a small pop-up. Press Ct
 and when you stop, it types everything you said into the Claude app. Claude then sees and controls the PC
 through Hands, using the app's own sign-in, with no API key.
 
-**Install:** sign in to the Claude desktop app, then download `Hands.bat` and double-click it. A
-setup window shows its progress. The first run downloads about 2.5 GB.
+**Install:** sign in to the Claude desktop app, then download `Hands.exe` and open it. A setup window
+shows its progress (about 2.5 GB the first time), then Claude asks to install the Hands extension.
+Windows may warn about the app because it isn't signed. After that, `Hands.exe` or the Start menu
+opens the pop-up.
+
+`Hands.exe` is a small launcher built from `src`. `Hands.bat` does the same job without the app, and
+is also where Hands looks for updates.
 
 | Control | What it does |
 |---|---|
