@@ -8,6 +8,7 @@ set "SELF=%~f0"
 set "DIR=%USERPROFILE%\.hands"
 set "APP=%DIR%\hands.py"
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
+echo Starting Hands setup. A window will open in a moment...
 if not exist "%DIR%" mkdir "%DIR%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:SELF); $i=$t.IndexOf('#==HANDS'+'-APP=='); if($i -lt 0){exit 1}; [IO.File]::WriteAllText($env:APP,$t.Substring($i))"
 if errorlevel 1 goto failed
@@ -18,11 +19,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv
 where uv >nul 2>nul
 if errorlevel 1 goto failed
 :ready
-echo Setting up Hands. The first time downloads about 2 GB, so it can take a while.
-uv run --script "%APP%"
+uv python install -q 3.12
 if errorlevel 1 goto failed
-echo.
-pause
+start "" uvw run --no-project --managed-python --python 3.12 python "%APP%"
+if errorlevel 1 goto failed
 exit /b 0
 :failed
 echo.
@@ -51,7 +51,7 @@ exit /b 1
 The voice bar turns what you say into text and, when you stop talking, types all of it into the
 Claude app. Claude then uses this file's MCP server to see and control the PC.
 
-Ctrl+Alt+H: mic on/off.   Esc twice: stop.   Move the mouse: take over.
+Ctrl+Alt+H: open the pop-up and talk.   Esc twice: stop.   Move the mouse: take over.
 """
 import asyncio
 import collections
@@ -70,7 +70,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.2"
+VERSION = "2.3"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -119,6 +119,8 @@ LOG = HOME / "hands.log"
 CONTROL = HOME / "control.json"  # bar -> server: stop, go, quit
 STATUS = HOME / "status.json"    # server -> bar: what Claude is doing
 MARKS = HOME / "marks.json"      # server -> bar: things to draw on screen
+OPEN = HOME / "open.json"        # the Start menu shortcut -> bar: open the pop-up
+SETUP_LOG = HOME / "setup.log"
 BAR_TITLE = "Hands voice bar"
 
 PROMPT = """These tools control the user's Windows PC. Be quick:
@@ -1333,16 +1335,7 @@ class PC:
             self.u.SetWindowPos(hwnd, z, 0, 0, 0, 0, 0x0013)
 
     def load_apps(self):
-        try:
-            cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json"
-            r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True,
-                               stdin=subprocess.DEVNULL, timeout=40, creationflags=0x08000000)
-            data = json.loads(r.stdout.decode("utf-8-sig"))
-            data = data if isinstance(data, list) else [data]
-            self.apps = {d["Name"]: d["AppID"] for d in data}
-        except Exception as e:
-            log(f"app list: {e}")
-            self.apps = {}
+        self.apps = start_apps()
 
     def launch(self, name):
         want = name.lower().removesuffix(".exe")
@@ -1427,6 +1420,19 @@ class PC:
     def ask(self, question):
         # Yes/No, "No" by default, on top, and counts as No after a minute.
         return self.u.MessageBoxTimeoutW(None, question, "Hands", 0x50134, 0, 60000) == 6
+
+
+def start_apps():
+    """Everything in the Start menu, as {name: id}."""
+    try:
+        cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ConvertTo-Json"
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=40, creationflags=0x08000000)
+        data = json.loads(out.stdout.decode("utf-8-sig"))
+        return {d["Name"]: d["AppID"] for d in (data if isinstance(data, list) else [data])}
+    except Exception as e:
+        log(f"app list: {e}")
+        return {}
 
 
 def fit(box, w, h):
@@ -1705,14 +1711,18 @@ def start_bar():
 
 
 class Bar:
-    """Listens, and sends everything you said to the Claude app once you stop."""
-    BG, FG, DIM, HOT, KEY = "#1d1f24", "#f2f2f0", "#9a9da5", "#e07a4f", "#010203"
+    """A pop-up that listens, and sends everything you said to the Claude app once you stop.
+    It's either a panel (to talk or type), a small strip (what Claude is doing), or hidden."""
+    BG, FG, DIM, HOT, KEY = "#262624", "#faf9f5", "#a5a39a", "#d97757", "#010203"
+    CARD, LIFT = "#30302e", "#3d3d3a"
 
     def __init__(self):
         import tkinter as tk
         self.tk, self.s = tk, Shared()
         self.pending, self.send_now, self.over = [], False, None
-        self.status_in, self.marks_in = Inbox(STATUS), Inbox(MARKS)
+        self.status_in, self.marks_in, self.open_in = Inbox(STATUS), Inbox(MARKS), Inbox(OPEN)
+        self.mode, self.hide_at, self.before = "", None, None
+        self.speech = "Getting speech ready. You can type for now."
         self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows work on one thread
         self.pc = self.turn = self.server = None
         self.ears = Ears(self.s)
@@ -1722,6 +1732,8 @@ class Bar:
         self.pool.submit(self._ready_pc)
         self.ears.start()
         self.hooks()
+        self.show("panel", focus=False)
+        self.hide_at = time.time() + 12
         self.root.after(100, self.pump)
         self.root.after(1000, self.check)
 
@@ -1736,41 +1748,121 @@ class Bar:
     def build(self):
         tk = self.tk
         r = self.root = tk.Tk()
+        r.withdraw()
         r.title(BAR_TITLE)
         r.overrideredirect(True)
         r.attributes("-topmost", True)
         r.configure(bg=self.BG)
         z = self.z = r.winfo_fpixels("1i") / 96
-        self.w, self.h = int(660 * z), int(88 * z)
-        self.status = tk.Label(r, text="Loading speech... The first time takes a few minutes. "
-                               "You can type here now.", bg=self.BG, fg=self.FG, anchor="w",
-                               font=("Segoe UI", 10), wraplength=int(630 * z), justify="left")
-        self.status.pack(fill="both", expand=True, padx=12, pady=(8, 2))
-        row = tk.Frame(r, bg=self.BG)
-        row.pack(fill="x", padx=8, pady=(0, 8))
+        self.sizes = {"panel": (int(660 * z), int(136 * z)), "strip": (int(460 * z), int(46 * z))}
+        px = lambda n: int(n * z)  # noqa: E731
 
-        def button(text, cmd):
-            b = tk.Button(row, text=text, command=cmd, bg="#30333b", fg=self.FG, relief="flat",
-                          activebackground="#444852", activeforeground=self.FG,
-                          font=("Segoe UI", 9), padx=10, takefocus=0)
-            b.pack(side="left", padx=3)
+        def button(parent, text, cmd, side="right", hot=False):
+            b = tk.Label(parent, text=text, bg=self.HOT if hot else self.LIFT, fg=self.FG,
+                         font=("Segoe UI", 9), padx=px(11), pady=px(5), cursor="hand2")
+            b.bind("<Button-1>", lambda e: cmd())
+            b.pack(side=side, padx=px(3))
             return b
-        self.mic = button("Mic off", self.toggle_mic)
-        self.entry = tk.Entry(row, bg="#2a2d34", fg=self.FG, insertbackground=self.FG,
-                              relief="flat", font=("Segoe UI", 10))
-        self.entry.pack(side="left", fill="x", expand=True, padx=4, ipady=4)
+
+        # the panel
+        p = self.panel = tk.Frame(r, bg=self.BG)
+        card = tk.Frame(p, bg=self.CARD)
+        card.pack(fill="x", padx=px(12), pady=(px(12), px(8)))
+        self.entry = tk.Entry(card, bg=self.CARD, fg=self.FG, insertbackground=self.HOT,
+                              relief="flat", font=("Segoe UI", 14), highlightthickness=0)
+        self.entry.pack(fill="x", padx=px(14), pady=px(12))
         self.entry.bind("<Return>", self.typed)
+        self.entry.bind("<Escape>", lambda e: self.dismiss())
         self.entry.bind("<Button-1>", lambda e: self.entry.focus_force())
-        button("Stop", self.stop)
-        self.screen_button = button("All screens", self.next_screen)
-        button("Quit", self.quit)
+        row = tk.Frame(p, bg=self.BG)
+        row.pack(fill="x", padx=px(10), pady=(0, px(10)), side="bottom")
+        self.mic = button(row, "Talk", self.toggle_mic, hot=True)
+        self.screen_button = button(row, "All screens", self.next_screen)
+        button(row, "Stop", self.stop)
+        self.status = tk.Label(row, bg=self.BG, fg=self.DIM, anchor="w", font=("Segoe UI", 9),
+                               justify="left", wraplength=px(330))
+        self.status.pack(side="left", fill="both", expand=True, padx=(px(6), px(8)))
+
+        # the strip
+        t = self.strip = tk.Frame(r, bg=self.BG)
+        tk.Label(t, text="●", fg=self.HOT, bg=self.BG, font=("Segoe UI", 9)).pack(
+            side="left", padx=(px(14), px(6)))
+        button(t, "Stop", self.stop)
+        self.news = tk.Label(t, bg=self.BG, fg=self.FG, anchor="w", font=("Segoe UI", 10))
+        self.news.pack(side="left", fill="both", expand=True)
+
+        self.menu = tk.Menu(r, tearoff=0)
+        self.menu.add_command(label="Hide", command=self.dismiss)
+        self.menu.add_command(label="Quit Hands", command=self.quit)
         self.grab = (0, 0)
-        self.status.bind("<ButtonPress-1>", lambda e: setattr(
-            self, "grab", (e.x_root - r.winfo_x(), e.y_root - r.winfo_y())))
-        self.status.bind("<B1-Motion>", lambda e: r.geometry(
-            f"+{e.x_root - self.grab[0]}+{e.y_root - self.grab[1]}"))
+        for w in (p, row, self.status, t, self.news):  # drag it by any empty part
+            w.bind("<ButtonPress-1>", lambda e: setattr(
+                self, "grab", (e.x_root - r.winfo_x(), e.y_root - r.winfo_y())))
+            w.bind("<B1-Motion>", lambda e: r.geometry(
+                f"+{e.x_root - self.grab[0]}+{e.y_root - self.grab[1]}"))
+        for w in (p, row, self.status, t, self.news, self.entry):
+            w.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
+        r.geometry("1x1+-9000+-9000")
+        r.update_idletasks()
+        r.deiconify()
         r.update()
         self.native(r)
+        self.reveal(False)
+
+    def handle(self):
+        import ctypes
+        u = ctypes.WinDLL("user32")
+        u.GetAncestor.restype = u.GetForegroundWindow.restype = ctypes.c_void_p
+        u.GetAncestor.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        return u, ctypes.c_void_p(u.GetAncestor(self.root.winfo_id(), 2))
+
+    def reveal(self, on):
+        """Show or hide the window without taking the focus."""
+        if sys.platform != "win32":
+            (self.root.deiconify if on else self.root.withdraw)()
+            return
+        u, h = self.handle()
+        u.ShowWindow(h, 4 if on else 0)
+
+    def show(self, mode, focus=False):
+        if focus and sys.platform == "win32":
+            u, h = self.handle()
+            front = u.GetForegroundWindow()
+            if front and front != h.value:
+                self.before = front  # so your window gets the focus back afterwards
+        if mode != self.mode:
+            (self.strip if mode == "panel" else self.panel).pack_forget()
+            (self.panel if mode == "panel" else self.strip).pack(fill="both", expand=True)
+            self.mode = mode
+            self.place()
+        self.hide_at = None
+        self.reveal(True)
+        if focus:
+            self.root.update_idletasks()
+            self.entry.focus_force()
+
+    def hide(self):
+        self.mode, self.hide_at = "", None
+        self.reveal(False)
+
+    def dismiss(self):
+        """Esc or Hide: put it away and forget anything half-said."""
+        if self.ears.on:
+            self.toggle_mic()
+        self.send_now = False
+        self.ears.forget()
+        self.pending.clear()
+        self.hide()
+        self.give_back()
+
+    def give_back(self):
+        if self.before and self.pc:
+            self.pool.submit(self._focus, self.before)
+
+    def _focus(self, hwnd):
+        if self.pc and self.pc.u.IsWindow(hwnd):
+            self.pc.focus(hwnd)
 
     @staticmethod
     def native(win, ghost=False):
@@ -1784,6 +1876,8 @@ class Bar:
         h = ctypes.c_void_p(u.GetAncestor(win.winfo_id(), 2))
         u.SetWindowDisplayAffinity.argtypes = [ctypes.c_void_p, ctypes.c_uint]
         u.SetWindowDisplayAffinity(h, 0x11)
+        if not ghost:  # rounded corners, on Windows 11
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(h, 33, ctypes.byref(ctypes.c_int(2)), 4)
         if ghost:
             get, put = u.GetWindowLongPtrW, u.SetWindowLongPtrW
             get.restype, get.argtypes = ctypes.c_ssize_t, [ctypes.c_void_p, ctypes.c_int]
@@ -1794,11 +1888,28 @@ class Bar:
     def place(self):
         mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
         l, t, r, b = mine[0]
-        self.root.geometry(f"{self.w}x{self.h}+{l + (r - l - self.w) // 2}+{b - self.h - 70}")
+        w, h = self.sizes[self.mode or "panel"]
+        up = 70 if self.mode == "strip" else (b - t) // 6
+        self.root.geometry(f"{w}x{h}+{l + (r - l - w) // 2}+{b - h - up}")
 
     def say(self, text, fg=None):
-        text = text if len(text) <= 170 else "…" + text[-169:]
-        self.status.config(text=text, fg=fg or self.FG)
+        """Put a message wherever it will be seen."""
+        self.status.config(text=text if len(text) <= 110 else text[:109] + "…", fg=fg or self.DIM)
+        self.news.config(text=text if len(text) <= 52 else text[:51] + "…")
+
+    def tell(self, text, seconds=6):
+        """The same, but make sure something is showing."""
+        self.say(text)
+        if not self.mode:
+            self.show("strip")
+        if self.mode == "strip" or self.hide_at:
+            self.hide_at = time.time() + seconds
+
+    def listening(self, text):
+        """Show your words in the box as you say them."""
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self.entry.xview_moveto(1)
 
     # ----- drawing on the screen -----
     def draw(self, marks, seconds):
@@ -1860,8 +1971,9 @@ class Bar:
             return
         self.screen = n
         self.s.box = every[n - 1] if n else None
-        self.screen_button.config(text=f"Screen {n}" if n else "All screens")
-        self.place()
+        self.screen_button.config(text=f"Claude: screen {n}" if n else "All screens")
+        if self.mode:
+            self.place()
         if quiet:
             return
         save_settings(screen=n)
@@ -1873,20 +1985,27 @@ class Bar:
                  else "Claude will only use this screen.")
 
     # ----- talking -----
-    def typed(self, _):
+    def typed(self, _=None):
         text = self.entry.get().strip()
         if text:
-            self.entry.delete(0, "end")
+            if self.ears.on:  # Enter also means you've finished talking
+                self.toggle_mic()
+                self.send_now = False
+            self.ears.forget()
+            self.pending.clear()
             self.send(text)
 
     def send(self, text):
         if STOP_ONLY.match(text):
             self.stop()
             return
-        self.say(f"Sending: “{text}”", self.DIM)
-        self.pool.submit(self._send, text)
+        self.entry.delete(0, "end")
+        self.show("strip")
+        self.say(f"Sending: {text}")
+        self.hide_at = time.time() + 90
+        self.pool.submit(self._send, text, self.before)
 
-    def _send(self, text):
+    def _send(self, text, before):
         problem = "Hands is still starting."
         try:
             if self.pc:
@@ -1896,7 +2015,7 @@ class Bar:
                 try:
                     post(CONTROL, "go")
                     pc, spot = self.pc, self.pc.w.POINT()
-                    was = pc.u.GetForegroundWindow()
+                    was = before or pc.u.GetForegroundWindow()
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     try:
                         type_into_claude(pc, text)
@@ -1907,7 +2026,7 @@ class Bar:
                             pc.focus(was)
                 finally:
                     self.turn.give()
-                self.s.ui.put(("status", f"Sent: “{text}”"))
+                self.s.ui.put(("sent", text))
                 return
         except Refused as e:
             problem = str(e)
@@ -1925,20 +2044,36 @@ class Bar:
             self.say("Couldn't open the microphone. Check it's plugged in, and Windows' "
                      "microphone privacy settings.")
             return
-        self.mic.config(text="Mic on" if on else "Mic off", bg=self.HOT if on else "#30333b")
+        self.mic.config(text="Listening" if on else "Talk", bg=self.HOT if not on else "#b8553a")
         if on:
-            self.say("Listening...")
+            self.send_now = False
+            self.say("Listening. Stop talking and it sends itself.")
         elif was:
             self.send_now = True  # turning it off means you've finished
             if not self.pending and self.s.transcribing <= 0:
-                self.say("Mic off.")
+                self.say(self.speech)
+
+    def summon(self, talk=True):
+        """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
+        if self.mode != "panel":
+            self.entry.delete(0, "end")
+            self.show("panel", focus=True)
+            self.say(self.speech)
+            if talk and self.ears.model and not self.ears.on:
+                self.toggle_mic()
+            return
+        self.show("panel", focus=True)
+        if talk:
+            self.toggle_mic()
 
     def stop(self):
         post(CONTROL, "stop")
         self.ears.forget()
         self.pending.clear()
         self.wipe()
-        self.say("Stopped.")
+        self.entry.delete(0, "end")
+        if self.mode:
+            self.tell("Stopped.", 3)
 
     def quit(self):
         post(CONTROL, "quit")
@@ -1986,27 +2121,37 @@ class Bar:
             except queue.Empty:
                 break
             if kind == "status":
-                self.say(data)
+                self.tell(data)
+            elif kind == "sent":
+                self.before = None
+                self.tell("Sent. Claude is on it...", 20)
             elif kind == "heard":
                 if STOP_ONLY.match(data):  # acts at once, without waiting for you to finish
                     self.stop()
                 else:
                     self.pending.append(data)
-                    self.say(f"“{' '.join(self.pending)}”", self.DIM)
+                    self.listening(" ".join(self.pending))
             elif kind == "voice":
-                self.say(f"Ready. Press Ctrl+Alt+H and talk, or type here. (Speech: {data})")
+                self.speech = "Talk or type, then Enter. Press Ctrl+Alt+H any time."
+                self.say(self.speech + (" (Speech is on the processor, so it's slower.)"
+                                        if data == "processor" else ""))
+                self.hide_at = self.hide_at and time.time() + 8
             elif kind == "unsent":  # give the words back instead of losing them
                 text, problem = data
-                if not self.entry.get().strip():
-                    self.entry.insert(0, text)
-                self.say(f"Not sent. {problem} Your words are in the box: press Enter to try again.")
+                self.show("panel", focus=True)
+                self.listening(text)
+                self.say(f"Not sent. {problem} Press Enter to try again.", self.HOT)
             elif kind == "mic":
-                self.toggle_mic()
+                self.summon()
             elif kind == "stop":
                 self.stop()
         status = self.status_in.get()
-        if status and not self.pending:
-            self.say(status, self.DIM)
+        if status and self.mode != "panel":
+            self.tell(status, 9)
+        if self.open_in.get():
+            self.summon(talk=False)
+        if self.hide_at and time.time() > self.hide_at:
+            self.hide()
         marks = self.marks_in.get()
         if marks:
             self.draw(marks["marks"], marks["seconds"])
@@ -2016,6 +2161,10 @@ class Bar:
             finished, self.send_now = True, False
         if self.pending and finished:
             text, self.pending = " ".join(self.pending), []
+            if self.ears.on:  # one request at a time, so it never picks up other people talking
+                self.toggle_mic()
+                self.ears.forget()
+                self.send_now = False
             self.send(text)
 
     def check(self):
@@ -2023,12 +2172,12 @@ class Bar:
         try:
             if self.ears.lost():
                 self.toggle_mic()
-                self.say("The microphone was disconnected.")
+                self.tell("The microphone was disconnected.")
             self.pick_screen(saved_screen(), quiet=True)
             if sys.platform == "win32":
                 self.server = self.server or Named("Server")
                 self.alone = 0 if self.server.exists() else getattr(self, "alone", 0) + 1
-                if self.alone > 20:
+                if self.alone > 45:
                     log("Claude closed, so the bar did too")
                     self.close()
                     return
@@ -2396,33 +2545,183 @@ def install(uv=None):
     return done
 
 
-def close_claude():
-    """The Claude app can overwrite its settings when it closes, so it should close first."""
-    r = subprocess.run(["tasklist", "/fi", "imagename eq claude.exe", "/fo", "csv", "/nh"],
-                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if "claude.exe" in r.stdout.lower():
-        print("\nThe Claude app is open. Quit it now: right-click its icon by the clock, then Quit.")
+def claude_running():
+    out = subprocess.run(["tasklist", "/fi", "imagename eq claude.exe", "/fo", "csv", "/nh"],
+                         capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                         creationflags=0x08000000)
+    return "claude.exe" in out.stdout.lower()
+
+
+def shortcut(uv):
+    """A Start menu entry that opens the pop-up."""
+    uvw = str(Path(uv).with_name("uvw.exe"))
+    link = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Hands.lnk"
+    env = dict(os.environ, H_LINK=str(link), H_EXE=uvw if os.path.exists(uvw) else uv,
+               H_ARGS=f'run --script "{Path(__file__).resolve()}" --open')
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:H_LINK);"
+                    "$s.TargetPath=$env:H_EXE;$s.Arguments=$env:H_ARGS;$s.Save()"],
+                   env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                   creationflags=0x08000000)
+
+
+class Setup:
+    """The setup window. It needs nothing installed, so it can show the downloads happening."""
+    STEPS = ["Check for a newer version", "Download what Hands needs (about 2 GB)",
+             "Download the speech model (about 500 MB)", "Close the Claude app",
+             "Connect Hands to Claude"]
+
+    def __init__(self):
+        import tkinter as tk
+        from tkinter import ttk
+        HOME.mkdir(parents=True, exist_ok=True)
+        SETUP_LOG.write_text("", encoding="utf-8")
+        self.uv = os.environ.get("UV") or shutil.which("uv")
+        self.ui, self.skip = queue.Queue(), threading.Event()
+        r = self.root = tk.Tk()
+        r.title(f"Set up Hands {VERSION}")
+        r.configure(bg=Bar.BG)
+        z = r.winfo_fpixels("1i") / 96
+        w, h = int(520 * z), int(400 * z)
+        r.geometry(f"{w}x{h}+{(r.winfo_screenwidth() - w) // 2}+{(r.winfo_screenheight() - h) // 3}")
+        r.resizable(False, False)
+        pad = {"padx": int(28 * z)}
+        tk.Label(r, text="Setting up Hands", bg=Bar.BG, fg=Bar.FG, font=("Segoe UI", 18, "bold"),
+                 anchor="w").pack(fill="x", pady=(int(24 * z), int(12 * z)), **pad)
+        self.rows = []
+        for name in self.STEPS:
+            row = tk.Label(r, text=f"○  {name}", bg=Bar.BG, fg=Bar.DIM, font=("Segoe UI", 11),
+                           anchor="w")
+            row.pack(fill="x", pady=int(3 * z), **pad)
+            self.rows.append(row)
+        ttk.Style().theme_use("clam")
+        ttk.Style().configure("H.Horizontal.TProgressbar", troughcolor=Bar.CARD, background=Bar.HOT,
+                              bordercolor=Bar.BG, lightcolor=Bar.HOT, darkcolor=Bar.HOT)
+        self.bar = ttk.Progressbar(r, style="H.Horizontal.TProgressbar", maximum=100)
+        self.bar.pack(fill="x", pady=(int(16 * z), int(8 * z)), **pad)
+        self.note = tk.Label(r, bg=Bar.BG, fg=Bar.FG, font=("Segoe UI", 10), anchor="nw",
+                             justify="left", wraplength=w - int(56 * z), height=3)
+        self.note.pack(fill="x", **pad)
+        self.button = tk.Button(r, bg=Bar.HOT, fg="white", relief="flat", font=("Segoe UI", 11),
+                                activebackground=Bar.LIFT, activeforeground="white", bd=0,
+                                padx=int(18 * z), pady=int(6 * z))
+        self.tick()
+        self.start()
+
+    def start(self):
+        self.button.pack_forget()
+        self.skip.clear()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def tick(self):
         try:
-            input("Then press Enter here. ")
-        except EOFError:
+            while True:
+                kind, data = self.ui.get_nowait()
+                if kind == "step":
+                    for i, row in enumerate(self.rows):
+                        mark = "✓" if i < data else "●" if i == data else "○"
+                        row.config(text=f"{mark}  {self.STEPS[i]}",
+                                   fg=Bar.HOT if i == data else Bar.FG if i < data else Bar.DIM)
+                    self.bar["value"] = 0
+                elif kind == "note":
+                    self.note.config(text=data)
+                elif kind == "bar":
+                    self.bar["value"] = data
+                elif kind == "button":
+                    text, cmd = data
+                    if text:
+                        self.button.config(text=text, command=cmd)
+                        self.button.pack(anchor="w", padx=self.note.pack_info()["padx"])
+                    else:
+                        self.button.pack_forget()
+                elif kind == "again":
+                    self.root.destroy()
+                    return
+        except queue.Empty:
             pass
+        self.root.after(100, self.tick)
 
+    def put(self, kind, data=None):
+        self.ui.put((kind, data))
 
-def setup():
-    HOME.mkdir(parents=True, exist_ok=True)
-    if update():  # a newer version sets itself up
-        return subprocess.call([sys.executable, __file__, *sys.argv[1:]])
-    close_claude()
-    if not install():
-        return 1
-    print("\nGetting the speech model. The first time downloads about 500 MB...")
-    ears = Ears(Shared())
-    ears.load()
-    if not ears.model:
-        print("Speech didn't load, but you can still type in the bar. Details are in", LOG)
-    print(f"\nHands {VERSION} is set up. Open the Claude app, and the voice bar opens with it.")
-    print("Press Ctrl+Alt+H and talk.")
-    return 0
+    def write(self, text):
+        with SETUP_LOG.open("a", encoding="utf-8") as f:
+            f.write(text.rstrip() + "\n")
+
+    def run(self, *args):
+        """Run part of Hands, showing uv's downloads as they go."""
+        p = subprocess.Popen([self.uv, "run", "--script", str(Path(__file__).resolve()), *args],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             errors="replace", creationflags=0x08000000)
+        sizes, done = {}, 0.0
+        for line in p.stdout:
+            self.write(line)
+            line = line.strip()
+            m = re.match(r"Downloading (\S+) \(([\d.]+)\s*(KiB|MiB|GiB)\)", line)
+            if m:
+                sizes[m[1]] = float(m[2]) * {"KiB": 1 / 1024, "MiB": 1, "GiB": 1024}[m[3]]
+            m = re.match(r"Downloaded (\S+)", line)
+            if m:
+                done += sizes.get(m[1], 0)
+            if sizes:
+                total = sum(sizes.values())
+                self.put("bar", 100 * done / total)
+                self.put("note", f"{done:,.0f} of {total:,.0f} MB. The two biggest files are last, so "
+                                 "it can look stuck for a few minutes. It isn't.")
+        return p.wait()
+
+    def work(self):
+        try:
+            self.steps()
+        except Exception as e:
+            import traceback
+            self.write(traceback.format_exc())
+            self.put("note", f"That didn't work: {str(e)[:150]}\nThe details are in {SETUP_LOG}")
+            self.put("button", ("Try again", self.start))
+
+    def steps(self):
+        if not self.uv:
+            raise RuntimeError("uv, the tool that runs Hands, isn't installed.")
+        self.put("step", 0)
+        self.put("note", "")
+        if update():  # a newer version sets itself up instead
+            subprocess.Popen([sys.executable, __file__], creationflags=0x08000000)
+            self.put("again")
+            return
+        self.put("step", 1)
+        self.put("note", "The first time takes a while. Leave this window open.")
+        if self.run("--prepare"):
+            raise RuntimeError("the download stopped. Check your internet and disk space.")
+        self.put("step", 2)
+        self.put("note", "Teaching it to listen. This runs on your PC, so your voice isn't uploaded.")
+        speech = self.run("--speech") == 0
+        self.put("step", 3)
+        if claude_running():
+            self.put("note", "Quit the Claude app: right-click its icon by the clock, then Quit. "
+                             "Setup carries on by itself.")
+            self.put("button", ("I've closed it", self.skip.set))
+            while claude_running() and not self.skip.is_set():
+                time.sleep(0.5)
+            self.put("button", ("", None))
+        self.put("step", 4)
+        if not install(self.uv):
+            raise RuntimeError("couldn't change the Claude app's settings.")
+        shortcut(self.uv)
+        self.put("step", 5)
+        self.put("bar", 100)
+        self.put("note", "All done. Open Claude, then press Ctrl+Alt+H and say what you want."
+                 + ("" if speech else "\nSpeech didn't load, but you can still type."))
+        self.put("button", ("Open Claude", self.finish))
+        self.write("done")
+
+    def finish(self):
+        self.root.withdraw()
+        apps = start_apps()
+        name = match_app("claude", apps)
+        if name:
+            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + apps[name]])
+        self.root.destroy()
 
 
 def main():
@@ -2430,14 +2729,23 @@ def main():
         return
     if sys.platform != "win32":
         sys.exit("Hands only works on Windows.")
+    if "--speech" in sys.argv:
+        ears = Ears(Shared())
+        ears.load()
+        sys.exit(0 if ears.model else 1)
     import ctypes
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     if "--bar" in sys.argv:
         run_bar()
     elif "--mcp" in sys.argv:
         serve()
+    elif "--open" in sys.argv:
+        if Named("VoiceBar").exists():
+            post(OPEN, True)
+        else:
+            start_bar()
     else:
-        sys.exit(setup())
+        Setup().root.mainloop()
 
 
 if __name__ == "__main__":

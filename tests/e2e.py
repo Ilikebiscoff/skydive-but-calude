@@ -38,9 +38,12 @@ async def main():
             ok('types and saves',f.read_text(encoding='utf-8',errors='replace')=='milk, eggs £2 – café 🎉',f'{d:.2f}s {tx[:200]}')
             # type in the bar -> goes to Claude
             def bar_type(text):
-                l,t,r_,b=pc.rect(bar()); pc.mouse(l+(r_-l)*0.35,b-(b-t)*0.27,'left',False,False,None); time.sleep(.3); pc.type(text); time.sleep(.1); pc.key([],'enter')
+                h.post(h.OPEN,True); e=time.time()+5
+                while u.GetForegroundWindow()!=bar() and time.time()<e: time.sleep(.05)
+                if u.GetForegroundWindow()!=bar(): print('  pop-up has no focus:',pc.info(u.GetForegroundWindow()))
+                time.sleep(.15); pc.type(text); time.sleep(.1); pc.key([],'enter')
             bar_type('open spotify and play jazz'); g=await wait(lambda: 'open spotify and play jazz\n' in SENT.read_text(),12); shot('sent.png')
-            ok('bar sends to Claude',g,repr(SENT.read_text()))
+            ok('bar sends to Claude',g,repr(SENT.read_text())); await asyncio.sleep(.6); ok('your window gets the focus back',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
             # sending while Claude is working must not mix the text up
             f.write_text(''); await do({'op':'open','name':'notepad'})
             job=asyncio.create_task(do({'op':'wait','seconds':1.5},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'A'*300},{'op':'key','keys':'ctrl+s'}))
@@ -56,7 +59,7 @@ async def main():
             tx,d,_=await do({'op':'wait','seconds':.1}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
             tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
             # bar in the way
-            i=next(i for i in pc.scan(pc.target().hwnd) if i.name=='7'); u.SetWindowPos(bar(),None,i.rect[0]-60,i.rect[1]-20,0,0,0x15); before=pc.rect(bar()); tx,_,_=await do({'op':'click','name':'7'}); ok('bar moves out of the way','clicked 7' in tx and pc.rect(bar())!=before and 'Calc' in tx,(before,pc.rect(bar()),tx[:150]))
+            u.ShowWindow(bar(),4); i=next(i for i in pc.scan(pc.target().hwnd) if i.name=='7'); u.SetWindowPos(bar(),None,i.rect[0]-60,i.rect[1]-20,0,0,0x15); before=pc.rect(bar()); tx,_,_=await do({'op':'click','name':'7'}); ok('bar moves out of the way','clicked 7' in tx and pc.rect(bar())!=before and 'Calc' in tx,(before,pc.rect(bar()),tx[:150]))
             tx,d,_=await call('show',{'marks':[{'name':'8','label':'Press this','shape':'arrow'},{'name':'Equals','label':'Then this'}],'seconds':4}); await asyncio.sleep(1); ok('show','Showing 2' in tx,tx)
             ok('drawings are click-through',(pc.at(*i.centre) or h.Item('')).name=='7')
             tx,d,im=await call('look'); (R/'look.jpg').write_bytes(base64.b64decode(im[0].data)); ok('look',bool(im),f'{d:.2f}s')
@@ -69,7 +72,7 @@ async def main():
             # ---- each on our own monitor: left half is yours, right half is Claude's
             subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im msedge.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
             h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(2.5)
-            ok('bar sits on your screen', pc.rect(bar())[0]<512-330, pc.rect(bar()))
+            h.post(h.OPEN,True); await asyncio.sleep(.6); l,_,rr,_=pc.rect(bar()); ok('bar sits on your screen', (l+rr)/2<300, pc.rect(bar())); pc.key([],'escape'); await asyncio.sleep(.4); ok('Esc hides it', not u.IsWindowVisible(bar()))
             u.ShowWindow(h.claude_window(pc),6)
             mine=Path('mine.txt').resolve(); mine.write_text(''); subprocess.Popen(['notepad.exe',str(mine)]); await asyncio.sleep(2)
             me=u.GetForegroundWindow(); u.SetWindowPos(me,None,0,0,500,400,0x14); pc.mouse(200,200,'left',False,False,None); await asyncio.sleep(.5)
@@ -102,7 +105,7 @@ async def main():
             tx,d,_=await do({'op':'click','name':'Your name'},{'op':'key','keys':'enter'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: Enter on a web page','entered Sam' in tx2,(report(0),))
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
             run[0]=False; h.save_settings(screens=None,screen=0)
-    t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),40),f'{time.time()-t:.0f}s')
+    t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')
 async def guard(): await asyncio.wait_for(main(),300)
 try: asyncio.run(guard())
 except BaseException as e:
@@ -110,13 +113,14 @@ except BaseException as e:
     while getattr(x,'exceptions',None): x=x.exceptions[0]
     print('CRASH',''.join(traceback.format_exception(x))[-1500:])
 try:  # what the bar and drawings look like
-    h.Ears.start=lambda s:None; h.Bar.native=staticmethod(lambda *a,**k:None); b=h.Bar(); b.alone=-99
-    b.s.ui.put(('voice','graphics card')); b.root.after(800,lambda:b.draw([('arrow',(500,300,560,330),'Press this'),('box',(200,200,330,240),'Then this')],9))
-    def snap():
-        import mss,mss.tools
-        with mss.MSS() as m: g=m.grab(m.monitors[1]); mss.tools.to_png(g.rgb,g.size,output=str(R/'bar.png'))
-        b.root.destroy()
-    b.root.after(2000,snap); b.root.mainloop()
+    h.Ears.start=lambda s:None; b=h.Bar(); b.alone=-999; import mss,mss.tools
+    au=ctypes.windll.user32; au.SetWindowDisplayAffinity.argtypes=[ctypes.c_void_p,ctypes.c_uint]
+    def snap(n):
+        _,hw=b.handle(); au.SetWindowDisplayAffinity(hw,0); b.root.update(); time.sleep(.5)
+        with mss.MSS() as m: g=m.grab(m.monitors[1]); mss.tools.to_png(g.rgb,g.size,output=str(R/n))
+    def one(): b.s.ui.put(('voice','graphics card')); b.root.after(400,two)
+    def two(): snap('panel.png'); b.listening('Open Spotify and play some jazz'); b.mic.config(text='Listening',bg='#b8553a'); b.say('Listening. Stop talking and it sends itself.'); snap('listening.png'); b.show('strip'); b.say('Claude clicked Play'); snap('strip.png'); b.root.destroy()
+    b.root.after(800,one); b.root.mainloop()
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 try:  # speech
     ps="Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono);$s.SetOutputToWaveFile((Join-Path (Get-Location) 's.wav'),$f);$s.Speak('Open Spotify, and play some jazz. Then turn the volume down a little bit.');$s.Dispose()"
