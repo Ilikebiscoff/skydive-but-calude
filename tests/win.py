@@ -68,7 +68,25 @@ def worker():
     def _():
         r = pc.u.MessageBoxTimeoutW(None, 'Test?', 'Hands', 0x50134, 0, 1500); assert r != 6; return r
     subprocess.run('taskkill /f /im notepad.exe', shell=True, capture_output=True)
-t = threading.Thread(target=worker); t.start(); t.join(240)
+    @check('menu has no doubles')
+    def _():
+        subprocess.Popen(['notepad.exe', str(f)]); time.sleep(2); r = do({'op':'click','name':'File'}); assert r.count('Page Setup') == 1, r; do({'op':'key','keys':'escape'})
+    subprocess.run('taskkill /f /im notepad.exe', shell=True, capture_output=True)
+    @check('launch calculator and use it')
+    def _():
+        r = do({'op':'open','name':'calculator'}, {'op':'click','name':'Seven'}, {'op':'click','name':'Plus'}, {'op':'click','name':'Eight'}, {'op':'click','name':'Equals'})
+        assert '15' in H.describe(True), r; return r[:300]
+    @check('browser: open a page')
+    def _():
+        r = do({'op':'url','url':'https://example.com'}, {'op':'wait','name':'Example Domain','seconds':15}); d = H.describe(True); assert 'Example Domain' in d, (r, d); return '\n' + d[:900]
+    @check('browser: address bar')
+    def _():
+        t = time.time(); r = do({'op':'key','keys':'ctrl+l'}, {'op':'type','text':'https://www.python.org','enter':True}, {'op':'wait','name':'Downloads','seconds':15}); assert 'waited for Downloads' in r, r; return '\n' + r[:700]
+    @check('browser: scan speed')
+    def _(): H.scan(); t=time.time(); H.scan(); return f'{(time.time()-t)*1000:.0f} ms, {len(H.items)} items'
+    @check('browser: look')
+    def _(): r = H.run('look', {}); (out/'browser.jpg').write_bytes(r[1])
+t = threading.Thread(target=worker); t.start(); t.join(330)
 if t.is_alive(): bad += 1; print('FAIL worker hung')
 
 @check('speech')

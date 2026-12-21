@@ -5,6 +5,8 @@ title Hands
 set "SELF=%~f0"
 set "DIR=%LOCALAPPDATA%\Hands"
 set "APP=%DIR%\hands_win.py"
+rem Started from PowerShell 7, the older PowerShell used below would load the wrong modules.
+set "PSModulePath="
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 if "%~1"=="run" goto run
 
@@ -80,7 +82,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "1.3"
+VERSION = "1.4"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -800,14 +802,16 @@ class PC:
         return out
 
     def _scan(self, roots):
-        out = []
+        out, had = [], set()  # a menu can be found twice: in its own window and its parent
         for h in roots:
             try:
                 arr = self.a.ElementFromHandle(h).FindAllBuildCache(4, self.cond, self.cache)
                 for i in range(min(arr.Length, MAX_ITEMS * 3)):
                     it = self.item(arr.GetElement(i))
                     l, t, r, b = it.rect
-                    if r > l and b > t and (it.name or it.kind != "Text"):
+                    same = (it.kind, it.name, it.rect)
+                    if r > l and b > t and (it.name or it.kind != "Text") and same not in had:
+                        had.add(same)
                         out.append(it)
             except (OSError, ValueError) as e:  # COMError is an OSError-like; windows vanish
                 log(f"scan: {e}")
