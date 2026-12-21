@@ -7,18 +7,22 @@ stop, the bar types everything you said into the Claude app. Claude then sees an
 through Hands, using the app's own sign-in, with no API key.
 
 **Install:** sign in to the Claude desktop app, then download `Hands.bat` and double-click it. The
-first run downloads a speech model (a few GB). Quit Claude fully and open it again; the voice bar
-opens with it.
+first run downloads about 2.5 GB. The voice bar opens whenever the Claude app does.
 
 | Control | What it does |
 |---|---|
-| Ctrl+Alt+Space | Mic on or off |
-| Esc twice, or Stop | Stop |
+| Ctrl+Alt+H | Mic on or off (also brings the bar back after Quit) |
+| Esc twice, Stop, or say "stop" | Stop |
 | Move the mouse | Take over; Claude waits |
-| Screen button | Keep Claude to one monitor |
+| Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
+
+**Your own monitor:** with a screen picked, Claude presses buttons and fills in boxes in the
+background. A few apps only respond to the real mouse or keyboard. For those it waits for you to
+pause, borrows them for a moment, then puts everything back.
 
 It asks before spending money, deleting or installing. It won't type passwords or control
 terminals, Windows Settings or password managers. These checks go by button names, so they can
 miss things: watch it while it works.
 
-Hands checks this repo for a newer version each time it starts.
+Settings and logs are in the `.hands` folder in your user folder. Hands checks this repo for a
+newer version each time it starts.
