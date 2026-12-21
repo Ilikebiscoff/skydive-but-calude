@@ -103,6 +103,12 @@ async def main():
             tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Form page','seconds':15}); ok('apart: browser opens',"found Form page" in tx and u.GetForegroundWindow()==me,(f'{d:.1f}s',report(0),tx[:200])); shot('apart.png'); print('  look:',[ (pc.info(x).title,pc.rect(x)) for x in pc.all()][:5])
             tx,d,_=await do({'op':'click','name':'Your name'},{'op':'type','text':'Sam'},{'op':'click','name':'Greet'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: web form','hi Sam' in tx2 and u.GetForegroundWindow()==me,(report(0),tx[:200]))
             tx,d,_=await do({'op':'click','name':'Your name'},{'op':'key','keys':'enter'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: Enter on a web page','entered Sam' in tx2,(report(0),))
+            page.write_text('<title>Pay</title><h1>Pay page</h1><input aria-label="Email"><button onclick="document.title=1">Buy now</button><input type=password aria-label="Secret" id=s>')
+            tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Pay page','seconds':15},{'op':'click','name':'Email'},{'op':'key','keys':'tab'})
+            async def no():
+                await asyncio.sleep(1.2); d_=u.FindWindowW('#32770','Hands'); print('  asked:',bool(d_)); u.PostMessageW(d_,0x111,7,0)
+            job=asyncio.create_task(no()); tx,d,_=await do({'op':'key','keys':'enter'}); await job; ok('apart: Tab to Buy now still asks','declined' in tx,tx[:200])
+            tx,d,_=await do({'op':'click','name':'Secret'},{'op':'type','text':'x'}); ok('apart: password refused','password field' in tx,tx[:200])
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
             run[0]=False; h.save_settings(screens=None,screen=0)
     t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')

@@ -390,9 +390,11 @@ class Hands:
         asking = [i.name for i in self.items.values() if i.kind == "Text"] if win.cls == "#32770" else []
         return any(RISKY.search(t) for t in [win.title, *asking])
 
-    @staticmethod
-    def runs_code(name, win):
-        return win.exe == "explorer.exe" and bool(PROGRAM.search(name.strip()))
+    def runs_code(self, name, win):
+        """Would opening this in File Explorer start a program?"""
+        if win.exe != "explorer.exe" or not name.strip():
+            return False
+        return bool(PROGRAM.search(name.strip()) or PROGRAM.search(self.pc.real_name(win.hwnd, name)))
 
     # ----- actions -----
     def act(self, a):
@@ -450,7 +452,8 @@ class Hands:
             why = True
         if why:
             self.confirm(f'Let Claude click "{clean(" / ".join(names))}" in {win.title[:60]}?')
-            self.pc.focus(win.hwnd)
+            if not self.s.apart:
+                self.pc.focus(win.hwnd)
             self.dirty = True
             if it:  # things may have moved while the question was up
                 it, (x, y) = self.locate(a)
@@ -487,6 +490,10 @@ class Hands:
         if "win" in mods and key not in SAFE_WIN:
             raise Refused("That Windows shortcut is blocked. Use open for apps.")
         f = self.pc.focused()
+        if f and f.password and len(key) == 1:
+            raise Refused("That's a password field. The user has to type it.")
+        if self.s.apart and not f and key in ("enter", "space"):
+            f, a = self.pc.peek(win.hwnd), {**a, "real": True}
         if key in ("enter", "space"):
             typing = f and f.kind in TYPING
             if key == "enter" and typing and COMMANDS.search(f.value) and win.exe in (
@@ -500,10 +507,12 @@ class Hands:
                     key == "enter" and self.runs_code(name, win)):
                 self.confirm(f"Let Claude press {key} in {win.title[:60]}? "
                              "It could spend money, delete something or grant access.")
-                self.pc.focus(win.hwnd)
+                if not self.s.apart:
+                    self.pc.focus(win.hwnd)
         if key == "delete" and "shift" in mods:
             self.confirm(f"Let Claude permanently delete what's selected in {win.title[:60]}?")
-            self.pc.focus(win.hwnd)
+            if not self.s.apart:
+                self.pc.focus(win.hwnd)
         self.pc.press(mods, key, win.hwnd, bool(a.get("real")))
         return f"pressed {a['keys']}"
 
@@ -680,6 +689,7 @@ class PC:
         self._inputs()
         self.mss = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
         self.exes, self.warmed = {}, collections.Counter()
+        self.on = None                            # the thing Claude last clicked there
         self.caret, self.caret_hwnd = None, None  # the box Claude is typing in, on its own screen
         self.yours = None                         # the window you were using
         self.UIA = None
@@ -982,8 +992,9 @@ class PC:
     def focused(self):
         if self.s.apart:  # not yours: the box Claude last clicked
             try:
-                ok = self.caret and self.caret_hwnd == self.target().hwnd
-                return self.item(self.caret, cached=False) if ok else None
+                if self.caret_hwnd != self.target().hwnd:
+                    return None
+                return self.item(self.caret, cached=False) if self.caret else self.on
             except Exception:
                 return None
         try:
@@ -1144,11 +1155,13 @@ class PC:
     def click(self, it, x, y, button, double, hwnd, real, check):
         if not self.s.apart:
             return self.mouse(x, y, button, double, MOUSE == "slow", check)
+        under = None
         el, kind = (it.el, it.kind) if it else (None, "")
         if el is None:  # clicked by position: find out what's there
             under = self.at(x, y)
             el, kind = (under.el, under.kind) if under else (None, "")
         self.caret, self.caret_hwnd = (el if kind in TYPING else None), hwnd
+        self.on = it or (under if it is None and el is not None else None)
         if real:
             return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check))
         if button == "left" and el is not None and kind != "Text" and self.poke(el, kind, double):
@@ -1203,8 +1216,9 @@ class PC:
                 try:
                     el.SetFocus()
                 except Exception:
-                    pass
+                    raise Refused("That box has gone. Read the screen and click the right one.")
                 time.sleep(0.05)
+            self.no_password()
             keys()
         return self.borrow(hwnd, go)
 
@@ -1212,9 +1226,35 @@ class PC:
     def same(a, b):
         return re.sub(r"\s+", " ", a or "").strip() == re.sub(r"\s+", " ", b).strip()
 
+    def peek(self, hwnd):
+        """What really has the focus in Claude's window (it has to come forward to find out)."""
+        def look():
+            time.sleep(0.05)
+            try:
+                return self.item(self.a.GetFocusedElement(), cached=False)
+            except Exception:
+                return None
+        return self.borrow(hwnd, look)
+
+    def no_password(self):
+        """The last check before real keys go in: never into a password field."""
+        try:
+            f = self.item(self.a.GetFocusedElement(), cached=False)
+        except Exception:
+            return
+        if f.password:
+            raise Refused("That's a password field. The user has to type it.")
+
     def press(self, mods, key, hwnd, real):
         if not self.s.apart:
             return self.key(mods, key)
+        try:
+            return self._press(mods, key, hwnd, real)
+        finally:
+            if mods or len(key) > 1:  # tab, arrows, enter...: the focus may be elsewhere now
+                self.caret = self.on = None
+
+    def _press(self, mods, key, hwnd, real):
         el = self.caret if self.caret_hwnd == hwnd else None
         if not mods and not real:  # plain keys can be posted straight to the window
             target = 0
@@ -1237,6 +1277,8 @@ class PC:
                 except Exception:
                     pass
                 time.sleep(0.03)
+            if len(key) == 1:
+                self.no_password()
             self.key(mods, key)
         return self.borrow(hwnd, go)
 
@@ -1271,6 +1313,24 @@ class PC:
             if was and was != hwnd and self.u.IsWindow(was):
                 self.yours = was
                 self.hand_back()
+
+    def real_name(self, hwnd, name):
+        """A file's full name, because Windows normally hides endings like .exe."""
+        try:
+            import comtypes.client
+            windows = comtypes.client.CreateObject("Shell.Application", dynamic=True).Windows()
+            for n in range(windows.Count):
+                w = windows.Item(n)
+                if w is None or int(w.HWND) != int(hwnd):
+                    continue
+                items = w.Document.Folder.Items()
+                for m in range(min(items.Count, 3000)):
+                    i = items.Item(m)
+                    if i.Name == name:
+                        return i.Path
+        except Exception as e:
+            log(f"real_name: {type(e).__name__}: {str(e)[:80]}")
+        return ""
 
     def menu_open(self):
         return any(self.info(h).cls == "#32768" for h in self.all())
@@ -1382,6 +1442,9 @@ class PC:
             new = [h for h in self.all() if h not in had and self.workable(h)] if had is not None else []
             if new:
                 return new[0]
+            if self.s.apart:  # anything else in front is yours
+                time.sleep(0.04)
+                continue
             h = self.u.GetForegroundWindow()
             if h and self.pid(h) not in self.ours():
                 i = self.info(h)
@@ -1695,6 +1758,7 @@ class Bar:
         self.pending, self.send_now, self.over = [], False, None
         self.status_in, self.marks_in, self.open_in = Inbox(STATUS), Inbox(MARKS), Inbox(OPEN)
         self.mode, self.hide_at, self.before = "", None, None
+        self.send_no = 0  # goes up on Stop, which cancels anything waiting to be sent
         self.speech = "Getting speech ready. You can type for now."
         self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows work on one thread
         self.pc = self.turn = self.server = None
@@ -1745,6 +1809,8 @@ class Bar:
                               relief="flat", font=("Segoe UI", 14), highlightthickness=0)
         self.entry.pack(fill="x", padx=px(14), pady=px(12))
         self.entry.bind("<Return>", self.typed)
+        for used in ("<FocusIn>", "<Key>"):
+            self.entry.bind(used, lambda e: setattr(self, "hide_at", None), add="+")
         self.entry.bind("<Escape>", lambda e: self.dismiss())
         self.entry.bind("<Button-1>", lambda e: self.entry.focus_force())
         row = tk.Frame(p, bg=self.BG)
@@ -1827,6 +1893,7 @@ class Bar:
 
     def dismiss(self):
         """Esc or Hide: put it away and forget anything half-said."""
+        self.send_no += 1
         if self.ears.on:
             self.toggle_mic()
         self.send_now = False
@@ -1838,6 +1905,7 @@ class Bar:
     def give_back(self):
         if self.before and self.pc:
             self.pool.submit(self._focus, self.before)
+        self.before = None
 
     def _focus(self, hwnd):
         if self.pc and self.pc.u.IsWindow(hwnd):
@@ -1967,8 +2035,11 @@ class Bar:
     # ----- talking -----
     def typed(self, _=None):
         text = self.entry.get().strip()
+        if self.ears.on and text == " ".join(self.pending).strip():
+            self.toggle_mic()  # sends everything, including words still being worked out
+            return
         if text:
-            if self.ears.on:  # Enter also means you've finished talking
+            if self.ears.on:  # you've changed the text by hand, so send that
                 self.toggle_mic()
                 self.send_now = False
             self.ears.forget()
@@ -1983,9 +2054,9 @@ class Bar:
         self.show("strip")
         self.say(f"Sending: {text}")
         self.hide_at = time.time() + 90
-        self.pool.submit(self._send, text, self.before)
+        self.pool.submit(self._send, text, self.before, self.send_no)
 
-    def _send(self, text, before):
+    def _send(self, text, before, number):
         problem = "Hands is still starting."
         try:
             if self.pc:
@@ -1993,12 +2064,16 @@ class Bar:
                 if not self.turn.take(60):
                     raise Refused("Claude is still busy.")
                 try:
+                    if number != self.send_no:
+                        return
                     post(CONTROL, "go")
                     pc, spot = self.pc, self.pc.w.POINT()
-                    was = before or pc.u.GetForegroundWindow()
+                    was = pc.u.GetForegroundWindow()
+                    if before and (not was or pc.pid(was) in pc.ours()):
+                        was = before
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     try:
-                        type_into_claude(pc, text)
+                        type_into_claude(pc, text, lambda: number == self.send_no)
                     finally:
                         pc.mouse(spot.x, spot.y, "none", False, False, None)
                         if was and pc.u.IsWindow(was):
@@ -2026,7 +2101,7 @@ class Bar:
             return
         self.mic.config(text="Listening" if on else "Talk", bg=self.HOT if not on else "#b8553a")
         if on:
-            self.send_now = False
+            self.send_now, self.hide_at = False, None
             self.say("Listening. Stop talking and it sends itself.")
         elif was:
             self.send_now = True  # turning it off means you've finished
@@ -2047,6 +2122,7 @@ class Bar:
             self.toggle_mic()
 
     def stop(self):
+        self.send_no += 1
         post(CONTROL, "stop")
         self.ears.forget()
         self.pending.clear()
@@ -2130,7 +2206,7 @@ class Bar:
             self.tell(status, 9)
         if self.open_in.get():
             self.summon(talk=False)
-        if self.hide_at and time.time() > self.hide_at:
+        if self.hide_at and not self.ears.on and time.time() > self.hide_at:
             self.hide()
         marks = self.marks_in.get()
         if marks:
@@ -2154,6 +2230,12 @@ class Bar:
                 self.toggle_mic()
                 self.tell("The microphone was disconnected.")
             self.pick_screen(saved_screen(), quiet=True)
+            self.ticks = getattr(self, "ticks", 0) + 1
+            if self.ticks % 10 == 0 and not self.mode and not self.ears.on:
+                if version_of(Path(__file__).read_text(encoding="utf-8")) > version_of(f'VERSION = "{VERSION}"'):
+                    log("restarting the pop-up for the new version")
+                    self.close()  # the server opens the new one
+                    return
             if sys.platform == "win32":
                 self.server = self.server or Named("Server")
                 self.alone = 0 if self.server.exists() else getattr(self, "alone", 0) + 1
@@ -2177,7 +2259,7 @@ def claude_window(pc):
     return max(found)[1] if found else None
 
 
-def type_into_claude(pc, text):
+def type_into_claude(pc, text, wanted=lambda: True):
     """Put the text in the Claude app's message box and press Enter."""
     text = re.sub(r"\s+", " ", text).strip()
     hwnd = claude_window(pc)
@@ -2214,6 +2296,10 @@ def type_into_claude(pc, text):
             raise Refused("Another window came to the front.")
         pc.type(text[i:i + 60])
     time.sleep(0.2)
+    if not wanted():  # stopped at the last moment: clear it instead of sending
+        pc.key(["ctrl"], "a")
+        pc.key([], "delete")
+        return
     pc.key([], "enter")
     log(f"sent {len(text)} characters to Claude")
 
@@ -2246,6 +2332,7 @@ class Server:
         self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows UI work on one thread
         self.hands = None
         self.stopped_at = self.last_call = 0.0
+        self.told = False  # has Claude been told about the last stop?
         self.cancelled = False
 
     def begin(self):
@@ -2268,7 +2355,7 @@ class Server:
 
     def halt(self, why):
         self.s.stop.set()
-        self.stopped_at = time.time()
+        self.stopped_at, self.told = time.time(), False
         log(f"stopped: {why}")
 
     def _poll(self):
@@ -2358,10 +2445,10 @@ class Server:
         self._ready()
         now = time.time()
         if self.s.stop.is_set():
-            if now - self.stopped_at > 5:
+            if self.told and now - self.stopped_at > 5:
                 self.s.stop.clear()  # Claude has given up, so this must be a new request
             else:
-                self.stopped_at = now
+                self.stopped_at, self.told = now, True
         if now - self.last_call > 60:
             self.s.steps = 0
         if not self.turn.take(90):

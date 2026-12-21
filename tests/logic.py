@@ -24,6 +24,9 @@ class Fake:
         if t: s.type(t)
     def press(s,m,k,*a): s.key(m,k)
     def hand_back(s,final=False): pass
+    def peek(s,x): return s.peeked
+    peeked=None
+    def real_name(s,x,n): return {'setup':'C:/setup.exe'}.get(n,'')
     def wheel(s,*a): s.ev.append(('wheel',a[1]))
     def launch(s,n): s.ev.append(('open',n)); return n
     def url(s,u): s.ev.append(('url',u))
@@ -51,6 +54,9 @@ assert 'declined' in do(H,{'op':'click','name':'Yes'}); H.items={}; assert 'decl
 # running programs from Explorer
 p.win=h.Window(3,'explorer.exe','Downloads',''); p.items=[I('ListItem','setup.exe',rect=(0,0,2,2)),I('ListItem','notes.txt',rect=(9,0,12,2))]
 assert 'declined' in do(H,{'op':'click','name':'setup.exe','double':True}); assert 'clicked' in do(H,{'op':'click','name':'notes.txt','double':True})
+p.items.append(I('ListItem','setup',rect=(20,0,22,2))); assert 'declined' in do(H,{'op':'click','name':'setup','double':True})
+s.apart=True; p.win=h.Window(8,'chrome.exe','Shop',''); p.peeked=I('Button','Buy now'); p.ev.clear(); assert 'declined' in do(H,{'op':'key','keys':'enter'}) and not p.ev; p.peeked=None; s.apart=False
+p.foc=I('Edit','P',password=True); assert 'password' in do(H,{'op':'key','keys':'ctrl+v'}); p.win=h.Window(3,'explorer.exe','Downloads','')
 p.foc=I('Edit','Address',value='cmd /c x'); assert 'blocked' in do(H,{'op':'key','keys':'enter'}); p.foc=None; assert 'blocked' in do(H,{'op':'key','keys':'win+r'})
 for exe in ('powershell.exe','bitwarden.exe','claude.exe'): p.win=h.Window(4,exe,'x',''); p.ev.clear(); assert 'blocked' in do(H,{'op':'type','text':'x'}) and not p.ev
 p.win=h.Window(5,'chrome.exe','L',''); p.foc=I('Edit','P',password=True); assert 'password' in do(H,{'op':'type','text':'x'}); p.foc=I('Button','Go'); assert 'text box' in do(H,{'op':'type','text':'a\nb'}); p.foc=None; assert not p.ev
@@ -90,7 +96,7 @@ class L:
 sv=h.Server(); sv.turn=L(); f=Fake(); sv.hands=h.Hands(f,sv.s); h.screens=lambda:[(0,0,100,100),(100,0,200,100)]
 key={'actions':[{'op':'key','keys':'tab'}]}
 h.save_settings(screen=0); assert 'pressed' in sv.call('do',key)[0]
-sv.halt('t'); assert 'Stopped' in sv.call('do',key)[0]; sv.stopped_at-=6; assert 'pressed' in sv.call('do',key)[0]
+sv.halt('t'); sv.stopped_at-=60; assert 'Stopped' in sv.call('do',key)[0]; sv.stopped_at-=6; assert 'pressed' in sv.call('do',key)[0]
 th=threading.Timer(.3,sv.cancel); th.start(); t=time.time(); sv.call('do',{'actions':[{'op':'wait','seconds':3}]}); assert time.time()-t<1; assert 'pressed' in sv.call('do',key)[0]
 assert 'Now using screen 2' in sv.call('use_screen',{'number':2})[0] and h.saved_box()==(100,0,200,100) and 'only 2' in sv.call('use_screen',{'number':9})[0] and sv.turn.n==0
 print('server ok')
