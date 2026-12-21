@@ -794,15 +794,16 @@ class PC:
 
     # ----- windows -----
     def exe(self, pid):
-        if pid not in self.exes:
+        name, seen = self.exes.get(pid, ("", 0))
+        if time.time() - seen > 1:  # not for long: Windows reuses the numbers of closed programs
             name, h = "", self.k.OpenProcess(0x1000, False, pid)
             if h:
                 buf, n = self.c.create_unicode_buffer(1024), self.w.DWORD(1024)
                 if self.k.QueryFullProcessImageNameW(h, 0, buf, self.c.byref(n)):
                     name = os.path.basename(buf.value).lower()
                 self.k.CloseHandle(h)
-            self.exes[pid] = name
-        return self.exes[pid]
+            self.exes[pid] = (name, time.time())
+        return name
 
     def pid(self, hwnd):
         p = self.w.DWORD()
