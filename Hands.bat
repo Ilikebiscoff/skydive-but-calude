@@ -1361,12 +1361,12 @@ class PC:
             near = difflib.get_close_matches(want, [n.lower() for n in self.apps], 4, 0.4)
             raise Refused(f"No app called {name} is installed."
                           + (f" Similar: {', '.join(near)}." if near else ""))
-        before = self.u.GetForegroundWindow()
+        before, had = self.u.GetForegroundWindow(), set(self.all())
         subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + self.apps[app]])
-        new = self._await_window(before)
+        new = self._await_window(before, 8, had)
         self.bring_here(new)
-        if new and self.s.apart:
-            self.raise_quietly(new)
+        if new:
+            (self.raise_quietly if self.s.apart else self.focus)(new)
         return app
 
     def app_list(self):
@@ -1376,18 +1376,21 @@ class PC:
         return self.apps or {}
 
     def url(self, url):
-        before = self.u.GetForegroundWindow()
+        before, had = self.u.GetForegroundWindow(), set(self.all())
         exe = self.browser() if self.s.apart else None
         if exe:  # its own window, so it doesn't add a tab to yours
             subprocess.Popen([exe, "--new-window", url], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            new = self._await_window(before, 10)
+            new = self._await_window(before, 10, had)
             self.bring_here(new)
             if new:
                 self.raise_quietly(new)
             return
         os.startfile(url)
-        self.bring_here(self._await_window(before, 2) or self.u.GetForegroundWindow())
+        new = self._await_window(before, 3, had)
+        if new:
+            self.bring_here(new)
+            self.focus(new)
 
     @staticmethod
     def browser():
@@ -1405,10 +1408,13 @@ class PC:
         except OSError:
             return None
 
-    def _await_window(self, before, limit=6):
+    def _await_window(self, before, limit=6, had=None):
         """The window that comes forward, or the same one once its title changes."""
         was, end = self.info(before).title if before else "", time.time() + limit
         while time.time() < end:
+            new = [h for h in self.all() if h not in had and self.workable(h)] if had is not None else []
+            if new:
+                return new[0]
             h = self.u.GetForegroundWindow()
             if h and self.pid(h) not in self.ours():
                 i = self.info(h)
@@ -1822,8 +1828,12 @@ class Bar:
         if sys.platform != "win32":
             (self.root.deiconify if on else self.root.withdraw)()
             return
+        import ctypes
         u, h = self.handle()
-        u.ShowWindow(h, 4 if on else 0)
+        u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [
+            ctypes.c_uint]
+        # on top of everything (-1), without moving, resizing or taking the focus
+        u.SetWindowPos(h, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0053 if on else 0x0093)
 
     def show(self, mode, focus=False):
         if focus and sys.platform == "win32":
