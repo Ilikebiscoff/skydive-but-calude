@@ -171,7 +171,7 @@ def save_settings(**changes):
 def post(path, data):
     """Leave a message for the other half of Hands (the bar and the server are separate)."""
     try:
-        put_file(path, json.dumps({"at": time.time(), "data": data}))
+        put_file(path, json.dumps({"id": os.urandom(8).hex(), "data": data}))
     except OSError as e:
         log(f"post: {e}")
 
@@ -180,13 +180,14 @@ class Inbox:
     """Reads messages left by post(), each one once, ignoring any from before it started."""
 
     def __init__(self, path):
-        self.path, self.seen = path, time.time()
+        self.path, self.seen = path, None
+        self.get()
 
     def get(self):
         try:
             m = json.loads(self.path.read_text(encoding="utf-8"))
-            if m["at"] > self.seen:
-                self.seen = m["at"]
+            if m["id"] != self.seen:
+                self.seen = m["id"]
                 return m["data"]
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -558,12 +559,15 @@ class Hands:
                 problem = f"\nStopped at {a.get('op')}: {type(e).__name__}: {e}"
                 log(f"ERROR in {a.get('op')}: {type(e).__name__}: {e}")
                 break
-        self.pc.hand_back(final=True)
         if self.s.stop.is_set():
+            self.pc.hand_back(final=True)
             return [f"Stopped by the user. Done before that: {'; '.join(done) or 'nothing'}."]
         self.pc.settle()
-        text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n"
-        return [text + self.wrap(self.describe)]
+        text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
+        if self.pc.hand_back(final=True):
+            text += ("\nThe open menu has now closed, to give the user their keyboard back. Click the "
+                     "menu and then the item you want in the same `do`.")
+        return [text]
 
     def look(self, args):
         self.check_stop()
@@ -700,6 +704,9 @@ class PC:
         self.dwm.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
         self.enum = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
         u.EnumWindows.argtypes = [self.enum, w.LPARAM]
+        u.EnumChildWindows.argtypes = [w.HWND, self.enum, w.LPARAM]
+        u.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT,
+                                          ctypes.c_void_p]
         u.MessageBoxTimeoutW.argtypes = [w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT, w.WORD, w.DWORD]
         self._inputs()
         self.mss = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
@@ -940,12 +947,32 @@ class PC:
             if h != hwnd and self.pid(h) == pid and (
                     self.u.GetWindow(h, 4) == hwnd or self.info(h).cls == "#32768"):
                 roots.insert(0, h)
+        pages = self.wake(hwnd) if self.web(hwnd) else []
         out = self._scan(roots)
+        if pages and not any(i.kind == "Document" for i in out):
+            out = self._scan(roots + pages)
         while len(out) < 5 and self.warmed[hwnd] < 4:
             self.warmed[hwnd] += 1  # browsers only build their list once they've been asked
             time.sleep(0.25)
             out = self._scan(roots)
         return out
+
+    def wake(self, hwnd):
+        """Browsers and apps built on them only list what's on the page once asked like this."""
+        pages = []
+
+        @self.enum
+        def each(h, _):
+            if self.info(h).cls == "Chrome_RenderWidgetHostHWND" and self.u.IsWindowVisible(h):
+                pages.append(h)
+            return True
+        self.u.EnumChildWindows(hwnd, each, 0)
+        for h in pages:
+            if self.warmed[h] < 3:
+                self.warmed[h] += 1
+                for ask in (1, -4):  # WM_GETOBJECT, the way a screen reader asks
+                    self.u.SendMessageTimeoutW(h, 0x003D, 0, ask, 2, 300, None)
+        return pages
 
     def _scan(self, roots):
         out, had = [], set()  # a menu can be found twice: in its own window and its parent
@@ -1150,6 +1177,8 @@ class PC:
             return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check))
         if button == "left" and el is not None and kind != "Text" and self.poke(el, kind, double):
             return None
+        if kind == "MenuItem" and not self.web(hwnd):  # older menus only open with the real mouse
+            return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check), menu=True)
         target = self.child_at(hwnd, x, y)
         p = self.w.POINT(int(x), int(y))
         self.u.ScreenToClient(target, self.c.byref(p))
@@ -1217,7 +1246,7 @@ class PC:
                 target = el.CurrentNativeWindowHandle if el is not None else 0
             except Exception:
                 pass
-            vk, web = VK[key], self.info(hwnd).cls.startswith(("Chrome_", "Mozilla"))
+            vk, web = VK[key], self.web(hwnd)
             if target or web:
                 scan = self.u.MapVirtualKeyW(vk, 0) << 16 | 1
                 self.u.PostMessageW(target or hwnd, 0x100, vk, scan)
@@ -1235,7 +1264,10 @@ class PC:
             self.key(mods, key)
         return self.borrow(hwnd, go)
 
-    def borrow(self, hwnd, fn):
+    def web(self, hwnd):
+        return self.info(hwnd).cls.startswith(("Chrome_", "Mozilla"))
+
+    def borrow(self, hwnd, fn, menu=False):
         """For the few things that need the real mouse or keyboard: wait for a gap, do it, and
         put everything back as it was."""
         end = time.time() + 20
@@ -1249,13 +1281,16 @@ class PC:
         log("borrowed the mouse and keyboard")
         spot, was = self.w.POINT(), self.u.GetForegroundWindow()
         self.u.GetCursorPos(self.c.byref(spot))
-        self.focus(hwnd)
-        if self.u.GetForegroundWindow() != hwnd:
-            raise Refused("Couldn't bring that window forward.")
+        if was == hwnd or self.menu_open():  # part-way through a menu, which can't lose the focus
+            was = self.yours
+        else:
+            self.focus(hwnd)
+            if self.u.GetForegroundWindow() != hwnd:
+                raise Refused("Couldn't bring that window forward.")
         try:
             return fn()
         finally:
-            time.sleep(0.08)
+            time.sleep(0.25 if menu else 0.08)
             self.mouse(spot.x, spot.y, "none", False, False, None)
             if was and was != hwnd and self.u.IsWindow(was):
                 self.yours = was
@@ -1267,13 +1302,21 @@ class PC:
     def hand_back(self, final=False):
         """If a window on Claude's screen came to the front, give the focus back to yours."""
         if not self.s.apart:
-            return
+            return False
         h = self.u.GetForegroundWindow()
         if h and not self.here(h):
             self.yours = h  # you're in this one
         elif h and self.yours and self.u.IsWindow(self.yours) and self.pid(h) not in self.ours() \
-                and time.time() - self.s.last_user > 0.8 and (final or not self.menu_open()):
+                and time.time() - self.s.last_user > 0.8:
+            menu = self.menu_open()
+            if menu and not final:
+                return False
+            if menu:
+                self.key([], "escape")
+                self.key([], "escape")
             self.focus(self.yours)
+            return menu
+        return False
 
     def raise_quietly(self, hwnd):
         """Put a window on top of Claude's screen without giving it the focus."""
