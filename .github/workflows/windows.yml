@@ -1,0 +1,39 @@
+name: windows
+on: {push: {branches: [test]}}
+permissions: {contents: write}
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: tests
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          mkdir results -Force | Out-Null
+          irm https://astral.sh/uv/install.ps1 | iex
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+          (Get-Content hands_win.py) | Select-Object -First 16 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
+          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt *> results\install.txt
+          $env:PYTHONUTF8 = "1"
+          .venv\Scripts\python tests\logic.py *> results\logic.txt
+          .venv\Scripts\python tests\screens.py *> results\screens.txt
+          .venv\Scripts\python tests\win.py *> results\win.txt
+          Copy-Item "$env:LOCALAPPDATA\Hands\hands.log" results\hands_log.txt -ErrorAction SilentlyContinue
+      - name: bat
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Remove-Item "$env:USERPROFILE\.local\bin\uv*.exe" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\Hands" -Recurse -Force -ErrorAction SilentlyContinue
+          $d = New-Item -ItemType Directory -Force "C:\with space (1)"; Copy-Item Hands.bat "$d\Hands (1).bat"
+          Set-Content nul.txt ""
+          $p = Start-Process -FilePath "$d\Hands (1).bat" -PassThru -NoNewWindow -RedirectStandardOutput results\bat.txt -RedirectStandardError results\bat_err.txt -RedirectStandardInput nul.txt
+          $p.WaitForExit(200000) | Out-Null; if (!$p.HasExited) { "STILL RUNNING (waiting for sign-in)" | Add-Content results\bat_state.txt; taskkill /t /f /pid $p.Id }
+          Get-ChildItem "$env:LOCALAPPDATA\Hands" | Out-String | Set-Content results\bat_files.txt
+      - name: save
+        shell: bash
+        run: |
+          git config user.name hands-test; git config user.email noreply@github.com
+          git checkout -q --orphan test-results; git rm -rq --cached . ; git add -f results; git commit -qm "Results $GITHUB_RUN_NUMBER"; git push -qf origin test-results
