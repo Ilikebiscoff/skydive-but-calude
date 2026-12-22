@@ -30,8 +30,8 @@ class Fake:
     peeked=None
     def real_name(s,x,n): return {'setup':'C:/setup.exe'}.get(n,'')
     def wheel(s,*a): s.ev.append(('wheel',a[1]))
-    def launch(s,n): s.ev.append(('open',n)); return n
-    def url(s,u): s.ev.append(('url',u))
+    def launching(s,n): s.ev.append(('open',n)); yield True; return n
+    def opening_url(s,u): s.ev.append(('url',u)); yield True
     apps={}
     def app_list(s): return s.apps
     def browser(s): return None
@@ -179,9 +179,12 @@ sv.halt('t'); sv.stopped_at-=60; assert 'Stopped' in sv.call('do',key)[0]; sv.st
 th=threading.Timer(.3,sv.cancel,('do',key)); th.start(); t=time.time(); sv.call('do',{'actions':[{'op':'wait','seconds':3}]}); assert time.time()-t<1; assert 'pressed' in sv.call('do',key)[0]
 assert 'Now using screen 2' in sv.call('use_screen',{'number':2})[0] and h.saved_box()==(100,0,200,100) and 'only 2' in sv.call('use_screen',{'number':9})[0] and sv.turn.n==0
 print('server ok')
+# a game is a picture: say so, instead of listing the window's own buttons
+H,p,sh=new(); p.items=[I('Button',n) for n in ('Minimize','Maximize','Close')]; assert 'picture' in H.describe(full=True) and 'Button' not in H.describe(full=True)
+assert h.instant('load up spotify',{'Spotify':1})==({'op':'open','name':'Spotify'},True) and h.split_off('open spotify and load up minecraft')
 # several jobs at once: each keeps to its own window, and waiting never holds up the others
 class Desk(Fake):
-    def __init__(s): super().__init__(); s.wins={}; s.job=None; s.taken=set(); s.menu=False; s.max=9
+    def __init__(s): super().__init__(); s.wins={}; s.job=None; s.taken=set(); s.menu=False; s.max=9; s.slow={}
     def enter(s,j,taken): assert s.job is None; s.job,s.taken=j,taken
     def leave(s): s.job=None
     def target(s):
@@ -192,7 +195,8 @@ class Desk(Fake):
     def all(s): return list(s.wins)
     def adopt(s,had): pass
     def menu_open(s): return s.menu
-    def launch(s,n):
+    def launching(s,n):
+        for _ in range(int(s.slow.get(n,0)*20)): yield True
         k=len(s.wins)+1; s.wins[k]=(n,[I('Button','Go',rect=(k*10,0,k*10+2,2)),I('Button','Pay now',rect=(k*10,8,k*10+2,10))]); s.job.windows.append((k,1)); s.ev.append((s.job.name,'open',n)); return n
     def mouse(s,x,y,*a): s.ev.append((s.job.name,'click',x))
     def type(s,t): s.ev.append((s.job.name,'type',t))
@@ -214,6 +218,11 @@ threading.Timer(.3,sv.halt,('t',)).start(); t=time.time(); out=sv.call('do_toget
 sv.s.stop.clear(); assert 'stopped this job' in sv.call('do',{'job':'b','actions':[go]})[0]                  # b was idle, so it hears about it now
 assert 'b' not in sv.jobs and 'opened' in sv.call('do',{'job':'b','actions':[op('y')]})[0]
 sv.call('do',{'job':'d','actions':[op('q')]}); threading.Timer(.3,sv.cancel,('do',{'job':'b'})).start(); out=sv.call('do_together',{'jobs':[{'job':'b','actions':[w(3)]},{'job':'d','actions':[w(1),go]}]}); assert 'Stopped' in out[0] and 'clicked Go' in out[1] and not sv.s.stop.is_set(),out   # cancelling one leaves the other
+# a slow app doesn't hold the others up, and Claude hears from the quick ones first
+sv,d=desk(); d.slow={'mc':1.2}; h.KEEP_UP=.3; t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'game','actions':[op('mc'),go]},{'job':'b','actions':[op('y'),go]}]}); assert time.time()-t<1 and 'still going' in out[0] and 'clicked Go' in out[1],(time.time()-t,out)
+out=sv.call('do',{'job':'game','actions':[w(.1)]}); assert 'Before this: Done: opened mc; clicked Go' in out[0] and 'Now: Done: waited' in out[0] and not sv.left,out
+sv,d=desk(); d.slow={'mc':3}; sv.call('do_together',{'jobs':[{'job':'game','actions':[op('mc'),go]},{'job':'b','actions':[op('y')]}]}); sv.halt('t'); t=time.time(); out=sv.call('do',{'job':'game','actions':[go]}); assert time.time()-t<1 and not any(e[1]=='click' for e in d.ev),(out,d.ev)
+h.KEEP_UP=4
 assert 'own name' in sv.call('do_together',{'jobs':[{'job':'a','actions':[]},{'job':'A','actions':[]}]})[0] and 'most' in sv.call('do_together',{'jobs':[{'job':str(i),'actions':[]} for i in range(6)]})[0]
 for i in range(8): sv.call('do',{'job':f'j{i}','actions':[op('x')]})
 assert len(sv.jobs)==h.MAX_JOBS and sv.turn.n==0

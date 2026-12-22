@@ -80,7 +80,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.16"
+VERSION = "2.17"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -109,6 +109,9 @@ MAX_JOBS = 5                 # things Claude can do at the same time, each in it
 STEP_LIMIT = 100             # actions per request before it asks to carry on
 SHOT_WIDTH = 1280
 MAX_ITEMS = 220
+SLOW_START = 30              # seconds an agent gives an app to open its window, while the others carry on
+LONGEST = (15, 45)           # the longest one `wait` can be, in seconds: without a name, and for a name
+KEEP_UP = 4                  # seconds do_together waits for the rest once the first job is done
 MAX_RUN = 20                 # clicks in one `names` list
 
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
@@ -135,7 +138,7 @@ UNFINISHED = re.compile(r"\b(a|an|the|my|your|his|her|their|this|and|or|but|so|t
                         r"some|is|are|please|can you|could you|i want|i want you)\W*$", re.I)
 # Words that join two requests. "And" could be part of one ("salt and pepper"), so it needs a doing word after it.
 DOING = (r"(?:open|launch|start|play|pause|skip|click|press|tap|type|write|search|google|look up|find|go to|go back|"
-         r"scroll|close|save|turn|mute|unmute|make|add|show|tell|send|email|message|copy|paste|undo|put|move|read|set)")
+         r"scroll|close|save|turn|mute|unmute|make|add|load|show|tell|send|email|message|copy|paste|undo|put|move|read|set)")
 CONNECTOR = re.compile(r"[,.;]?\s+(?:(?:and\s+)?(?:then|after that)\b|(?:and\s+also|also|and)\s+(?=(?:please\s+|"
                        rf"can you\s+|could you\s+)?{DOING}\b))[,.]?\s*", re.I)
 # Never cut these up: the joining word may be part of the message, or the rest may depend on the "if".
@@ -176,6 +179,9 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
+              "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
+              "Claude hears from a quick agent straight away, without waiting for the slow ones."]),
     ("2.16", ["Instant commands: Hands does simple things itself while you talk, like \"open Spotify\" or \"turn it down\".",
               "While I talk: say \"and then\" and the part before it goes to Claude straight away."]),
     ("2.15", ["Clicks follow each other faster: Claude plans a run of them, and Hands re-checks one button instead of re-reading the window.",
@@ -233,11 +239,14 @@ websites and searches use `url`, which opens in their browser.
 - When they ask for two or more separate things, use `do_together` by default, one job for each, \
 without being asked for agents. Each job gets its own window and they run at the same time. Start each \
 job with open or url, and pass the same `job` name to later calls. With more than 5, start 5 and do the \
-rest as those finish. Steps that need each other, or the same window, stay in order in one job. If they \
+rest as those finish. If one comes back as "still going", carry on with the others, then use its name to \
+see how it ended before you say it's done. Steps that need each other, or the same window, stay in order in one job. If they \
 ask for one at a time, do that. If several agents use these tools, each needs its own job name. For one \
 thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
+- Games and their launchers are pictures, with no names to read. Use `look`, click by `x` and `y`, then `look` \
+again. A launcher starts the game in a new window and its job moves there by itself, so `wait`, then `look`.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
 extra one keeps the user waiting.
 - Use keyboard shortcuts when they're quicker. When finished, say so in one short sentence.
@@ -449,6 +458,8 @@ class Hands:
         head = f"Window: {clean(win.title)} ({win.exe})\n"
         if not new:
             return head + "Nothing readable here. Use look."
+        if self.picture():
+            return head + "It's a picture, so there's nothing to read. Use look, then click by x and y."
         changed = [v for k, v in new.items() if old.get(k) != v]
         gone = [k for k in old if k not in new]
         if not old or len(changed) > len(new) * 0.6:
@@ -458,6 +469,11 @@ class Hands:
             return head + "No visible change."
         text = head + "Changed since last time:\n" + "\n".join(changed)
         return text + (f"\nGone: {gone}" if gone else "")
+
+    def picture(self):
+        """Only the window's own buttons can be read, as with games."""
+        return all(i.kind in ("Button", "MenuItem") and plain(i.name) in (
+            "system", "minimize", "maximize", "restore", "close", "minimise", "maximise") for i in self.items.values())
 
     def only(self, word):
         """Just the things whose name or value has this in it."""
@@ -650,13 +666,29 @@ class Hands:
 
     # ----- actions -----
     def act(self, a):
+        return finish(self.acting(a))
+
+    def minding(self, slow):
+        """Keep checking for Stop while something opens."""
+        try:
+            while True:
+                try:
+                    next(slow)
+                except StopIteration as e:
+                    return e.value
+                yield True
+                self.check_stop()
+        finally:
+            slow.close()
+
+    def acting(self, a):
         op = a.get("op")
         self.check_stop()
         if op == "wait":
             if a.get("name"):
-                self.find(a["name"], min(float(a.get("seconds", 5)), 15))
+                self.find(a["name"], min(float(a.get("seconds", 5)), LONGEST[1]))
             else:
-                end = time.time() + min(float(a.get("seconds", 0.5)), 5)
+                end = time.time() + min(float(a.get("seconds", 0.5)), LONGEST[0])
                 while time.time() < end:
                     self.check_stop()
                     time.sleep(0.05)
@@ -670,6 +702,8 @@ class Hands:
         if not fn:
             raise Refused(f"Unknown action: {op}")
         done = fn(a)
+        if not isinstance(done, str):  # something slow to open: the other jobs can carry on meanwhile
+            done = yield from self.minding(done)
         self.dirty = True
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
@@ -684,16 +718,16 @@ class Hands:
         if kind:
             name = my_app(kind, self.pc.app_list(), self.pc.browser) or name
             if name in SITES:
-                self.pc.url(SITES[name])
+                yield from self.pc.opening_url(SITES[name])
                 return f"opened {name}, their app for {kind}"
-            return f"opened {self.pc.launch(name)}, their app for {kind}"
-        return f"opened {self.pc.launch(name)}"
+            return f"opened {(yield from self.pc.launching(name))}, their app for {kind}"
+        return f"opened {(yield from self.pc.launching(name))}"
 
     def op_url(self, a):
         url = (a.get("url") or "").strip()
         if not re.match(r"https?://[^\s]+$", url, re.I):
             raise Refused("Only http and https links.")
-        self.pc.url(url)
+        yield from self.pc.opening_url(url)
         return f"opened {url[:80]}"
 
     def op_click(self, a):
@@ -817,7 +851,7 @@ class Hands:
         op, name = a.get("op"), a.get("name")
         start = time.time()
         if op == "wait" and not name:
-            while time.time() - start < min(float(a.get("seconds", 0.5)), 5):
+            while time.time() - start < min(float(a.get("seconds", 0.5)), LONGEST[0]):
                 self.check_stop()
                 yield True
             return "waited"
@@ -827,11 +861,19 @@ class Hands:
             return None
         want = plain(name)
         word = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)")
-        limit = min(float(a.get("seconds", 5)), 15) if op == "wait" else 3.0
+        limit = min(float(a.get("seconds", 5)), LONGEST[1]) if op == "wait" else 3.0
         was = None
         while want and not self.pc.menu_open():  # another job would close an open menu
             self.check_stop()
-            self.scan()
+            try:
+                self.scan()
+                if op == "wait" and word.search(self.pc.target().title.lower()):
+                    return f"found {clean(name)}"
+            except Refused:  # a launcher has gone and its game isn't up yet
+                if op != "wait" or time.time() - start > limit:
+                    raise
+                yield True
+                continue
             waited, now = time.time() - start, [(i.kind, i.name) for i in self.items.values()]
             loose, was = waited > (0.3 if now == was else 0.8), now
             if waited > limit or self.seek(want, word, loose):
@@ -863,8 +905,8 @@ class Hands:
                 self.tell(self.doing(a))
                 waited = yield from self.patient(a)
                 had = self.pc.all() if self.job else None
-                done.append(waited or self.act(a))
-                if self.job:
+                done.append(waited or (yield from self.acting(a)))
+                if self.job and a.get("op") not in ("open", "url"):
                     self.pc.adopt(had)
             except Refused as e:
                 problem = f"\nStopped at {a.get('op')}: {e}"
@@ -988,7 +1030,8 @@ def finish(pieces):
     """Run something that can be paused from start to finish, without pausing."""
     while True:
         try:
-            next(pieces)
+            if next(pieces):
+                time.sleep(0.04)
         except StopIteration as e:
             return e.value
 
@@ -1002,6 +1045,10 @@ class Job:
         self.last = None  # the process its latest window belongs to
         self.had = set()  # what was open when it got that window, so it never takes over one of yours
         self.on = self.caret = self.caret_hwnd = None
+        self.pids = set()  # every process it has used, so a game started by its launcher is known to be its own
+        self.app = ""      # what it opened last
+        self.tried = None  # an app that hadn't opened in time: (its name, what was open before)
+        self.not_mine = set()
 
 
 def plain(name):
@@ -1106,6 +1153,7 @@ class PC:
         self.yours = None                         # the window you were using
         self.UIA = None
         self.apps = None
+        self.pending = {}  # what each job is waiting to see open: {job: (its app's name, or None, its browser)}
         self.job, self.taken = None, set()  # the job being done, and windows other jobs are using
 
         comtypes.client.GetModule("UIAutomationCore.dll")
@@ -1284,15 +1332,20 @@ class PC:
         job = self.job
         if not job.last:
             raise Refused("This job has no window yet. Start it with open or url.")
+        self.follow()
         job.windows = [w for w in job.windows if self.u.IsWindow(w[0]) and self.pid(w[0]) == w[1]
                        and w[0] not in self.taken]
         if not job.windows:  # some apps swap a loading window for the real one
-            new = next((h for h in self.all() if self.pid(h) == job.last and h not in job.had and h not in self.taken
-                        and self.workable(h) and self.here(h)), None)
+            new = self.related()
             if not new:
                 raise Refused("This job's window has closed. Use open or url to carry on.")
             self.claim(new)
         main = job.windows[-1][0]
+        if not self.u.IsWindowVisible(main):  # a launcher that hid itself
+            new = self.related()
+            if new:
+                self.claim(new)
+                main = new
         if self.u.IsIconic(main):
             self.u.ShowWindow(main, 4)
         for h in self.all():
@@ -1300,7 +1353,82 @@ class PC:
                 if not self.here(h):
                     raise Refused("This job's window is on a screen the user told you not to use.")
                 return h
-        raise Refused("This job's window is hidden. Use open or url to carry on.")
+        raise Refused("This job's window is hidden. If it's still loading, use wait. "
+                      "If not, use open or url to carry on.")
+
+    def fresh(self):
+        """Windows that have opened since this job got its own, and aren't another job's."""
+        known = self.job.had | self.taken | {w[0] for w in self.job.windows}
+        return [h for h in self.all() if h not in known and self.workable(h) and self.here(h)]
+
+    def follow(self):
+        """If this job's program has started another one, like a launcher starting its game, move to that."""
+        job, parents = self.job, None
+        for h in self.fresh():
+            pid = self.pid(h)
+            if h in job.not_mine or pid in job.pids:
+                continue
+            parents = parents or self.parents()
+            if self.started_by(pid, job.pids, parents) and not self.awaited(h):
+                self.claim(h)
+                return
+            job.not_mine.add(h)
+
+    def started_by(self, pid, ours, parents):
+        ours = {p for p in ours if self.exe(p) != "explorer.exe"}  # it starts nearly everything, yours too
+        for _ in range(6):
+            pid = parents.get(pid)
+            if not pid or pid in ours:
+                return bool(pid)
+        return False
+
+    def parents(self):
+        """Which process started each one."""
+        c, w = self.c, self.w
+
+        class ENTRY(c.Structure):
+            _fields_ = [("size", w.DWORD), ("usage", w.DWORD), ("pid", w.DWORD), ("heap", c.c_size_t),
+                        ("module", w.DWORD), ("threads", w.DWORD), ("parent", w.DWORD), ("pri", w.LONG),
+                        ("flags", w.DWORD), ("exe", w.WCHAR * 260)]
+        self.k.CreateToolhelp32Snapshot.restype = w.HANDLE
+        for name in ("Process32FirstW", "Process32NextW"):
+            getattr(self.k, name).argtypes = [w.HANDLE, c.POINTER(ENTRY)]
+        snap, e, found = self.k.CreateToolhelp32Snapshot(2, 0), ENTRY(size=c.sizeof(ENTRY)), {}
+        more = self.k.Process32FirstW(snap, c.byref(e))
+        while more:
+            found[e.pid] = e.parent
+            more = self.k.Process32NextW(snap, c.byref(e))
+        self.k.CloseHandle(snap)
+        return found
+
+    def related(self):
+        """This job's window has gone: has the same program, or one of the same name, opened another?"""
+        exe, found = self.exe(self.job.last), [h for h in self.fresh() if not self.awaited(h)]
+        for test in (lambda h: self.pid(h) == self.job.last,
+                     lambda h: exe and exe not in BROWSERS and exe != "explorer.exe" and self.exe(self.pid(h)) == exe,
+                     lambda h: self.fits(h, self.job.app)):
+            new = next((h for h in found if test(h)), None)
+            if new:
+                return new
+        return None
+
+    def fits(self, hwnd, app):
+        """Does this look like that app's window, from its title or program?"""
+        app = (app or "").lower()
+        i, stem = self.info(hwnd), lambda t: re.sub(r"[\W_]", "", t.lower().removesuffix(".exe"))
+        if len(stem(app)) < 3 or i.exe in BROWSERS and BROWSERS[i.exe].lower() not in (app, "microsoft " + app, "google " + app):
+            return False
+        short = app.removesuffix(" launcher")  # the game itself doesn't say "launcher"
+        return bool(re.search(rf"(?<!\w){re.escape(short)}(?!\w)", i.title.lower())
+                    or len(stem(i.exe)) > 2 and (stem(i.exe) in stem(app) or stem(app) in stem(i.exe)))
+
+    def matches(self, hwnd, waiting):
+        app, exe = waiting
+        return self.info(hwnd).exe == exe if exe else self.fits(hwnd, app)
+
+    def awaited(self, hwnd):
+        """Is another job waiting for this window to open?"""
+        return any(j is not self.job and self.matches(hwnd, w) for j, w in list(self.pending.items()))
 
     def go_to(self, hwnd):
         """Work in this window from now on. False if that isn't possible."""
@@ -1348,6 +1476,7 @@ class PC:
         if self.job and hwnd:
             self.job.windows = [w for w in self.job.windows if w[0] != hwnd] + [(hwnd, self.pid(hwnd))]
             self.job.last, self.job.had = self.pid(hwnd), set(self.all())
+            self.job.pids.add(self.job.last)
 
     def adopt(self, had):
         """If this job's app has just opened another window, carry on in that one."""
@@ -1356,7 +1485,7 @@ class PC:
         exe = self.exe(self.job.windows[-1][1])
         known = {w[0] for w in self.job.windows} | set(had) | self.taken
         for h in self.all():
-            if h not in known and self.workable(h) and self.here(h) and self.info(h).exe == exe:
+            if h not in known and self.workable(h) and self.here(h) and self.info(h).exe == exe and not self.awaited(h):
                 self.claim(h)
                 return
 
@@ -1746,6 +1875,10 @@ class PC:
                     self.key([], "delete")
             for i in range(0, len(text), 60):
                 check()
+                if self.job and not self.s.apart and not self.belongs(self.u.GetForegroundWindow(), hwnd):
+                    self.focus(hwnd)  # another job's app has just opened over it
+                    if self.u.GetForegroundWindow() != hwnd:
+                        raise Refused("Another window came to the front, so the typing stopped part-way.")
                 self.type(text[i:i + 60])
         if not self.s.apart:
             return keys()
@@ -1922,25 +2055,36 @@ class PC:
     def load_apps(self):
         self.apps = start_apps()
 
-    def launch(self, name):
-        want = name.lower().removesuffix(".exe")
+    def already_open(self, want):
+        """Go to this app's window if it has one. Its name, or None."""
         for h in self.all():
             i = self.info(h)
             stem = i.exe.removesuffix(".exe")
             if h in self.taken:
                 continue
             if self.workable(h) and (stem == want.replace(" ", "") or i.title.lower() == want
-                            or i.title.lower().endswith("- " + want)):
-                if self.s.apart:
-                    if not self.here(h):  # that one's on your screen, so leave it alone
-                        continue
-                    self.bring_here(h)
-                    self.raise_quietly(h)
-                else:
-                    self.focus(h)
-                    self.bring_here(h)
-                self.claim(h)
-                return i.title[:60]
+                                     or i.title.lower().endswith("- " + want)):
+                if self.s.apart and not self.here(h):  # that one's on your screen, so leave it alone
+                    continue
+                return self.use(h)
+        return None
+
+    def use(self, h):
+        if self.s.apart:
+            self.bring_here(h)
+            self.raise_quietly(h)
+        else:
+            self.focus(h)
+            self.bring_here(h)
+        self.claim(h)
+        return self.info(h).title[:60]
+
+    def launching(self, name):
+        """Open an app. A job does this a bit at a time (each `yield`), so slow apps don't hold up the others."""
+        want, job = name.lower().removesuffix(".exe"), self.job
+        got = self.already_open(want)
+        if got:
+            return got
         app = match_app(want, self.app_list())
         if not app:  # it may have been installed since Hands started
             self.load_apps()
@@ -1949,11 +2093,27 @@ class PC:
             near = difflib.get_close_matches(want, [n.lower() for n in self.apps], 4, 0.4)
             raise Refused(f"No app called {name} is installed."
                           + (f" Similar: {', '.join(near)}." if near else ""))
+        got = self.already_open(app.lower())
+        if got:
+            return got
+        if job:
+            mine = [w[0] for w in job.windows if self.u.IsWindowVisible(w[0])] if job.app == app else []
+            if job.tried and job.tried[0] == app:  # it was slow last time: is it here now?
+                mine += [h for h in self.all() if h not in job.tried[1] and h not in self.taken]
+            got = next((h for h in mine if self.fits(h, app) and self.workable(h) and self.here(h)), None)
+            if got:
+                return self.use(got)
         before, had = self.u.GetForegroundWindow(), set(self.all())
         subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + self.apps[app]])
-        new = self._await_window(before, 8, had)
-        if self.job and not self.s.apart:
-            new = self.own_window(new, before)
+        if job:
+            new = yield from self.arriving(app, None, before, had)
+            if not new and not self.s.apart:
+                job.tried = app, had
+                raise Refused(f"{app} hasn't opened a window of its own yet. It may still be loading, so try open "
+                              "again in a moment. It may only allow one window, and another job may be using it.")
+            job.app = app
+        else:
+            new = self._await_window(before, 8, had)
         self.bring_here(new)
         self.claim(new)
         if new:
@@ -1961,6 +2121,32 @@ class PC:
         elif self.s.apart:
             self.not_here(before)
         return app
+
+    def arriving(self, app, exe, before, had):
+        """Wait for what a job has just opened, and tell it apart from what other jobs are opening."""
+        job, start, waiting = self.job, time.time(), (app, exe)
+        self.pending[job] = waiting
+        try:
+            while (passed := time.time() - start) < SLOW_START:
+                new = [h for h in self.all() if h not in had and h not in self.taken and self.workable(h)]
+                sure = next((h for h in new if self.matches(h, waiting)), None)
+                if sure:
+                    return sure
+                if new and app and len(self.pending) == 1 and passed < 8:  # its name is no clue, but nothing else is opening
+                    return new[0]
+                h = self.u.GetForegroundWindow()
+                if app and not self.s.apart and h and h in had and h != before and h not in self.taken and (
+                        self.workable(h) and self.here(h) and self.fits(h, app)):
+                    return h  # some apps bring their one window forward instead of opening another
+                yield True
+            return None if self.s.apart or not app else self.brought_forward(before)
+        finally:
+            self.pending.pop(job, None)
+
+    def brought_forward(self, before):
+        h = self.u.GetForegroundWindow()
+        fine = h and h != before and h not in self.taken and self.workable(h) and self.here(h) and not self.awaited(h)
+        return h if fine else None
 
     def not_here(self, before):
         """It opened on your screen instead, or not at all. Put you back where you were."""
@@ -1974,14 +2160,18 @@ class PC:
             time.sleep(0.05)
         return self.apps or {}
 
-    def url(self, url):
+    def opening_url(self, url):
         before, had = self.u.GetForegroundWindow(), set(self.all())
         mine = browsers().get(my_apps().get("browser"))  # the one you picked, if you did
         exe = (mine or self.browser()) if self.s.apart or self.job else None
         if exe:  # its own window, so it doesn't add a tab to yours
+            name = os.path.basename(exe).lower()
+            while self.job and any(j is not self.job and w[1] == name for j, w in list(self.pending.items())):
+                yield True  # another job is opening one: wait, or they could get each other's
+            before, had = self.u.GetForegroundWindow(), set(self.all())
             subprocess.Popen([exe, "--new-window", url], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            new = self._await_window(before, 10, had)
+            new = (yield from self.arriving(None, name, before, had)) if self.job else self._await_window(before, 10, had)
             if self.job and not self.s.apart:
                 new = self.own_window(new, before)
             self.bring_here(new)
@@ -2150,7 +2340,7 @@ def instant(said, apps):
     if m and not re.match(r"(maps|docs|drive|chrome|sheets|slides|calendar|photos|earth)\b", m[1]):
         from urllib.parse import quote_plus
         return {"op": "url", "url": "https://www.google.com/search?q=" + quote_plus(m[1])}, False
-    m = re.fullmatch(r"(?:open(?: up)?|launch|start|go to|switch to) (?:(?:the|my) )?(.+?)(?: app| website)?", said)
+    m = re.fullmatch(r"(?:open(?: up)?|load(?: up)?|launch|start|go to|switch to) (?:(?:the|my) )?(.+?)(?: app| website)?", said)
     if m:
         want = m[1]
         if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|co\.uk|org|org\.uk|net|io|tv|gov|gov\.uk|edu|ac\.uk)", want):
@@ -3561,6 +3751,7 @@ class Server:
         self.stopped_at = self.last_call = 0.0
         self.told = False  # has Claude been told about the last stop?
         self.cancelled = False
+        self.left = {}  # jobs do_together didn't wait for: name -> how it ended, when it has
         self.jobs, self.jobs_lock = {}, threading.Lock()  # name -> Hands, for doing several things at once
 
     def begin(self):
@@ -3697,9 +3888,20 @@ class Server:
             return ["Not done: give every job its own name."]
         if len(jobs) > MAX_JOBS:
             return [f"Not done: {MAX_JOBS} jobs at once is the most."]
-        with concurrent.futures.ThreadPoolExecutor(len(jobs)) as crew:
-            outs = list(crew.map(lambda n, j: self.run_job(n, "do", j), names, jobs))
-        return [f"Job {n}: {out[0]}" for n, out in zip(names, outs)]
+        crew = concurrent.futures.ThreadPoolExecutor(len(jobs))
+        going = {n: crew.submit(self.run_job, n, "do", j) for n, j in zip(names, jobs)}
+        crew.shutdown(wait=False)  # it finishes what it has
+        concurrent.futures.wait(going.values(), return_when="FIRST_COMPLETED")
+        concurrent.futures.wait(going.values(), KEEP_UP)  # don't keep Claude waiting for a slow one
+        outs = []
+        for n, f in going.items():
+            if f.done():
+                outs.append(f"Job {n}: {f.result()[0]}")
+            else:
+                self.left[n] = f
+                outs.append(f"Job {n}: still going. Carry on with the others, then use read_screen or do with this "
+                            "job name: that waits for it, and says how it went.")
+        return outs
 
     def run_job(self, job, name, args):
         self.pool.submit(self._ready).result()
@@ -3708,6 +3910,7 @@ class Server:
             if not hands:
                 return [f"Not done: {MAX_JOBS} jobs at once is the most. Wait for one to finish."]
             hands.running.acquire()  # one call at a time for each job
+            before = self.left.pop(job, None)
             if self.jobs.get(job) is hands:
                 break
             hands.running.release()  # it was stopped and put away while this call waited
@@ -3719,6 +3922,8 @@ class Server:
             while True:
                 over, out = self.pool.submit(self._call, self._piece, hands, pieces, started).result()
                 if over:
+                    if before:  # it had to finish first, so this doesn't wait
+                        out = ["Before this: " + before.result()[0].split("\n<screen>")[0] + "\nNow: " + out[0], *out[1:]]
                     return out
                 started = True
                 time.sleep(0.05 if out else 0)  # out: it's only waiting for something
@@ -3837,6 +4042,9 @@ class Server:
             for hands in [self.jobs[j] for j in jobs if j in self.jobs]:
                 if hands.running.locked():
                     hands.stopped = True
+            for n in list(self.left):  # and any it started that are still going
+                if n in self.jobs and self.jobs[n].running.locked():
+                    self.jobs[n].stopped = True
             log(f"stopped: {len(jobs)} in the Claude app")
             return
         self.cancelled = True
@@ -3894,7 +4102,7 @@ def serve():
         name: Optional[str] = Field(None, description="open: the app, or if they didn't say which: music, "
                                     "notes, browser, email, messages, videos or writing (documents), which opens the one they "
                                     f"picked.{my_apps_text()} click, type or wait: the visible name of a thing on "
-                                    "screen; waits for it to appear")
+                                    "screen, or for wait the window's title; waits for it to appear")
         names: Optional[list[str]] = Field(None, description="click: several things to click, in order, in "
                                            f"one go. Up to {MAX_RUN}")
         id: Optional[int] = Field(None, description="click or type: number from the screen list")
@@ -3911,7 +4119,7 @@ def serve():
         button: Optional[Literal["left", "right"]] = None
         direction: Optional[Literal["up", "down"]] = None
         amount: Optional[int] = Field(None, description="scroll: 1 to 30")
-        seconds: Optional[float] = None
+        seconds: Optional[float] = Field(None, description=f"wait: up to {LONGEST[0]}, or {LONGEST[1]} for a name")
 
     class Track(BaseModel):
         job: str = Field(description='a short name for it, like "music"')
