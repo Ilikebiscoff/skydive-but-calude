@@ -176,7 +176,7 @@ except BaseException as e:
 h.Ears.start=lambda s:None
 try:  # "While I talk": the real pop-up sends to the stand-in app without waiting for you to finish
     cu=ctypes.windll.user32; cu.ShowWindow(cu.FindWindowW(None,'Claude'),9); time.sleep(5); SENT.write_text('')
-    b=h.Bar(); b.alone=-999; b.live=True; b.s.speaking.set(); at={}; t0=time.time()
+    h.save_settings(live=False); b=h.Bar(); b.alone=-999; b.switch_live(); b.s.speaking.set(); at={}; t0=time.time()
     def flip(): b.ears.on=not b.ears.on; return b.ears.on
     b.ears.toggle=flip; b.ears.lost=lambda: False; b.summon(talk=False); b.toggle_mic()
     say=lambda t: b.s.ui.put(('heard',t))
@@ -215,7 +215,7 @@ except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 try:  # out loud: recorded speech, at talking speed, through the real pop-up with "While I talk" on
     ps2=ps.replace('s.wav','s2.wav').replace('Open Spotify, and play some jazz. Then turn the volume down a little bit.','Open Notepad. Type a shopping list with milk and eggs. Then add bread to the list. After that, open the calculator. And work out twelve times nine.'); assert ps2!=ps
     subprocess.run(['powershell','-NoProfile','-Command',ps2],check=True); w=wave.open('s2.wav'); a2=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype('float32')/32768
-    import threading; SENT.write_text(''); b=h.Bar(); b.alone=-999; E=b.ears; b.live=E.live=True; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]
+    import threading; SENT.write_text(''); h.save_settings(live=True); b=h.Bar(); b.alone=-999; E=b.ears; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]
     def feed():
         t=time.time(); T['start']=t
         for i in range(10**6):
@@ -238,4 +238,4 @@ try:  # out loud: recorded speech, at talking speed, through the real pop-up wit
     ok('out loud: nothing lost',all(x in words for x in ('notepad','milk','eggs','bread','calculator')) and ('nine' in words or '9' in words),words)
     ok('out loud: the mic turns itself off',4<T.get('mic off',0)-T['talking ends']<12,T)
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
-print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)
+h.save_settings(live=False); print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)
