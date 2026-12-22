@@ -638,6 +638,18 @@ b=bar(); b.crowd={}; b.show_cursors=True; b.live=b.ears.live=False; b.show_live=
 h.save_settings(live=True,cursors=False,send_after=2.5); b.catch_up(); assert b.live and b.ears.live and not b.show_cursors and h.SEND_AFTER==2.5
 h.CONFIG.unlink(); b.catch_up(); assert b.live                                                       # an unreadable file changes nothing
 h.SEND_AFTER=pause
+# talking switched off, or only while the Hands window is open: no microphone, no pop-up, and the strip (which has Stop) stays
+named=h.Named; up_=[False]; h.Named=type('N',(),{'__init__':lambda s,n: None,'exists':lambda s: up_[0]})
+class Mic_: on=False; live=False; pick='auto'; model=1; toggle=lambda s: (setattr(s,'on',not s.on),s.on)[1]; forget=lambda s: None
+b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic_(); b.crowd={}; b.show_cursors=True; b.live=False; b.show_live=lambda: None; b.pending=[]; b.sending=b.before=b.pc=None; b.send_no=0; b.speech=''; b.mode=''; b.say=lambda *a: None
+b.entry=type('E',(),{'delete':lambda *a: None})(); b.mic=type('M',(),{'config':lambda s,**k: None})(); b.show=lambda m,focus=False: setattr(b,'mode',m); b.hide=lambda: setattr(b,'mode','')
+for mode,open_,can in (('off',False,False),('off',True,False),('app',False,False),('app',True,True),('always',False,True),('nonsense',False,True)):
+    h.save_settings(talk=mode,live=False,cursors=True); up_[0]=open_; b.mode=''; b.catch_up(); b.summon(); assert (b.ears.on,b.mode)==(can,'panel' if can else ''),(mode,open_)
+    b.ears.on=False; b.mode='strip'; b.toggle_mic(); assert b.ears.on==can; b.ears.on=False
+h.save_settings(talk='app'); up_[0]=True; b.mode=''; b.catch_up(); b.summon(); assert b.ears.on; up_[0]=False; b.pending=['half a']; b.catch_up(); assert not b.ears.on and not b.mode and not b.pending   # closing the window ends it, and nothing half-said is sent
+b.mode='strip'; b.catch_up(); assert b.mode=='strip'
+h.save_settings(talk='off'); e_=h.Ears(h.Shared()); seen__=[]; e_.load=lambda: seen__.append(1); threading.Thread(target=e_.work,daemon=True).start(); time.sleep(.3); assert not seen__; h.save_settings(talk='always'); time.sleep(1.2); assert seen__   # off: no speech model in memory until it's wanted
+h.Named=named; h.CONFIG.unlink()
 import tempfile,types,pathlib
 T=pathlib.Path(tempfile.mkdtemp()); keep=(h.HOME,h.close_hands,h.big_downloads,h.claude_configs,h.find_uv); had=dict(os.environ)
 os.environ['APPDATA']=str(T/'roam'); h.HOME=T/'.hands'; h.HOME.mkdir(); (h.HOME/'hands.py').write_text('x'); (h.HOME/'sub').mkdir(); (T/'other').mkdir(); env=T/'environments-v2'/'hands-1a2b'; env.mkdir(parents=True)

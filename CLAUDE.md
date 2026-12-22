@@ -42,6 +42,9 @@ phrases, so add any that go wrong. Neither may ever contain text from the screen
 `improve()` fetches a better one in the background and swaps it in between sentences. If one fails or gets slow (a game took
 the card), `hear()` steps down and the smaller one hears the same words. A model named in `speech_model` always wins.
 
+**Talking off:** `talking()` is "always", "app" (only while the Hands window is open) or "off". `Bar.can_talk()` gates the microphone, the
+hotkey and the panel. The strip still shows, because it has the Stop button, and Esc twice always works. When off, no speech model loads.
+
 **Names it listens for:** `vocabulary()` gives the model a short list (`NAMES`, your picks, your apps) as `hotwords`. Measured, not
 guessed: it fixes "tell cord to..." (Claude), but a bare list stops the model writing full stops, which "While I talk" needs,
 so `hint()` always adds a sentence too. A long sentence full of names made it invent requests. Never put screen text in either,
