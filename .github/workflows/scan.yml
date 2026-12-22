@@ -72,3 +72,23 @@ jobs:
           Start-Process .\old.exe; Start-Sleep 25; "before: $(Select-String '^VERSION = .*' "$x\hands.py" | % { $_.Matches.Value })"; python see.py 'Hands voice bar'; python see.py 'Hands'
           Start-Process .\Hands.exe; Start-Sleep 25; "after: $(Select-String '^VERSION = .*' "$x\hands.py" | % { $_.Matches.Value })"; python see.py 'Hands'
           "same exe kept for the Start menu: $((Get-FileHash .\Hands.exe).Hash -eq (Get-FileHash "$x\Hands.exe").Hash)"; exit 0
+  # The release before this one, updating from what's really published
+  updater:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy: {fail-fast: false, matrix: {how: [button, itself, offline]}}
+    env: {OLD: d4f0324, OLD_PAGES: "5"}  # 2.10, whose window has 5 pages on the left
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - shell: bash
+        run: git show $OLD:Hands.exe > old.exe; git show $OLD:src/hands.py > old.py
+      - shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = "1"; pip install -q "comtypes>=1.4" pillow mss "pynput>=1.8" numpy
+          $x = "$env:USERPROFILE\.hands"; Start-Process .\old.exe; foreach ($i in 1..150) { Start-Sleep 2; if (Test-Path "$x\Hands.mcpb") { break } }; Start-Sleep 2
+          Get-Process python*,uv* -ErrorAction SilentlyContinue | ? { $_.Path -like "*uv*" } | Stop-Process -Force; Start-Sleep 2
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"; python tests\updater.py old.py ${{ matrix.how }} $env:OLD_PAGES
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "updater ${{ matrix.how }}", path: "updater_*.png"}
