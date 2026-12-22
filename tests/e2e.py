@@ -5,7 +5,7 @@ ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 sys.path.insert(0,'src'); import hands as h
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-R=Path('results').resolve(); SENT=Path('sent.txt').resolve(); SENT.write_text(''); bad=0
+R=Path('results').resolve(); SENT=Path('sent.txt').resolve(); SENT.write_text(''); bad=0; NOTES=Path(str(SENT)+'.notes'); NOTES.write_text('')  # what the stand-in app queued, and whose Send now was pressed
 import zipfile; srv=json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']; print(srv)
 def ok(name, good, extra=''):
     global bad; bad+=not good; print(('PASS ' if good else 'FAIL ')+name, str(extra)[:900], flush=True)
@@ -56,6 +56,19 @@ async def main():
             try: await asyncio.wait_for(do({'op':'wait','seconds':5}),.8)
             except asyncio.TimeoutError: pass
             tx,d,_=await do({'op':'wait','seconds':.1}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
+            # a new message while Claude is working: sent now, and what it was doing carries on even if the app drops the call
+            import mcp.types as mt
+            async def drop(rid,job):
+                await s.send_notification(mt.ClientNotification(mt.CancelledNotification(method='notifications/cancelled',params=mt.CancelledNotificationParams(requestId=rid))))
+                try: return (await job)[0]
+                except Exception as e: return f'{type(e).__name__}: {e}'
+            f.write_text(''); await do({'op':'open','name':'notepad'}); await asyncio.sleep(4.5); bar_type('do the first thing slowly'); await wait(lambda:'first thing slowly\n' in SENT.read_text(),12); await asyncio.sleep(.5)
+            rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':5},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'kept going'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.5); t=time.time(); bar_type('and another thing')
+            g=await wait(lambda: f'now {h.ASK}and another thing' in NOTES.read_text(),9); d=time.time()-t; ok('send now: straight away, in the middle of a tool call',g and d<4.5 and 'and another thing\n' in SENT.read_text() and f.read_text()=='',f'{d:.1f}s {NOTES.read_text()!r}')
+            print('  the dropped call:',(await drop(rid,job))[:100]); await asyncio.sleep(.3); ok('send now: your window keeps the focus',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
+            tx,_,_=await call('read_screen'); ok('send now: the first thing carries on, and Claude is told',f.read_text()=='kept going' and 'carried on' in tx and 'has ended: Done:' in tx,(f.read_text(),tx[:300]))
+            ok('send now: only ever that button','wrong' not in NOTES.read_text() and 'Send now: pressed 1 of 1' in h.LOG.read_text(encoding='utf-8'),[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Send now' in l][-3:])
+            await asyncio.sleep(h.CUT_IN); rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':2},{'op':'type','text':'NO'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.6); await drop(rid,job); await asyncio.sleep(2.5); ok('send now: without a new message, dropping a call still stops it','NO' not in f.read_text(),f.read_text())
             tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
             tx,d,_=await do({'op':'click','names':['9','Add','8','Equals']}); tx2,_,_=await call('read_screen',{'find':'17'}); ok('a run of clicks in one go','17' in tx2.split('Window')[-1] and 'clicked Equals' in tx and 'Button' not in tx2,f'{d:.2f}s {tx[:80]} {tx2[:200]}')
             c_=pc.target().hwnd; r_=pc.rect(c_); u.SetWindowPos(c_,None,r_[0]+60,r_[1]+40,0,0,0x15); await do({'op':'click','names':['6','Add','7','Equals']}); tx2,_,_=await call('read_screen',{'find':'13'}); ok('clicks where things are after the window moves','13' in tx2 and 'Nothing with' not in tx2,tx2[:200]); u.SetWindowPos(c_,None,r_[0],r_[1],0,0,0x15)
@@ -209,7 +222,7 @@ except BaseException as e:
     print('CRASH',''.join(traceback.format_exception(x))[-1500:])
 h.Ears.start=lambda s:None
 try:  # "While I talk": the real pop-up sends to the stand-in app without waiting for you to finish
-    cu=ctypes.windll.user32; cu.ShowWindow(cu.FindWindowW(None,'Claude'),9); time.sleep(5); SENT.write_text('')
+    cu=ctypes.windll.user32; cu.ShowWindow(cu.FindWindowW(None,'Claude'),9); time.sleep(5); SENT.write_text(''); NOTES.write_text('')
     h.save_settings(live=False,instant=False); b=h.Bar(); b.alone=-999; b.switch_live(); b.s.speaking.set(); at={}; t0=time.time()
     def flip(): b.ears.on=not b.ears.on; return b.ears.on
     b.ears.toggle=flip; b.ears.lost=lambda: False; b.summon(talk=False); b.toggle_mic()
@@ -217,12 +230,12 @@ try:  # "While I talk": the real pop-up sends to the stand-in app without waitin
     def watch2():
         now=time.time()-t0
         for line in SENT.read_text().splitlines(): at.setdefault(line.removeprefix(h.ASK),(round(now,1),b.ears.on,b.mode))
-        if len(at)<2 and now<25: b.root.after(50,watch2)
+        if len(at)<3 and now<25: b.root.after(50,watch2)
         else: b.root.after(1500,b.root.destroy)
-    b.root.after(1500,lambda: say('Open Notepad.')); b.root.after(1900,lambda: say('Type hello.')); b.root.after(2400,lambda: say('And save it.')); b.root.after(50,watch2); b.root.mainloop()
+    b.root.after(1500,lambda: say('Open Notepad.')); b.root.after(1900,lambda: say('Type hello.')); b.root.after(2400,lambda: say('And save it.')); b.root.after(5000,lambda: say('Then close it.')); b.root.after(50,watch2); b.root.mainloop()
     one_,two_=at.get('Open Notepad.'),at.get('Type hello. And save it.')
     ok('while I talk: starts before you finish',one_ and one_[1] and b.s.speaking.is_set(),at)
-    ok('while I talk: the rest waits for Claude, then goes',one_ and two_ and two_[1] and two_[0]-one_[0]>3.5,at)
+    ok("while I talk: the rest goes too, though Claude is still busy",one_ and two_ and two_[1] and two_[0]-one_[0]<3.5 and list(at)==['Open Notepad.','Type hello. And save it.','Then close it.'] and NOTES.read_text().count('now ')>=2,(at,NOTES.read_text()))
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 try:  # what the bar and drawings look like
     b=h.Bar(); b.alone=-999; import mss,mss.tools
