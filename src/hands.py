@@ -2233,14 +2233,15 @@ class PC:
         img, out = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}), []
         for p in self.over(hwnd):
             ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
-        grey = img.convert("L")
-        dark = ImageOps.autocontrast(ImageOps.invert(grey), cutoff=1)
-        bright, strong = (ImageOps.invert(grey.point(f)) for f in (
-            lambda v: max(0, v - 120) * 2, lambda v: max(0, min(255, (v - 90) * 4))))
-        try:
-            for pic, k in ((img, 1), (img, 2), (dark, 2), (bright, 1), (bright, 4), (strong, 4)):
-                big = pic.resize((pic.width * k, pic.height * k), Image.BICUBIC)
-                out.append(lines_of(self.recognise(big, check), k, l, t))
+        dark = ImageOps.autocontrast(ImageOps.invert(img.convert("L")), cutoff=1)
+        bright = ImageOps.invert(img.convert("L").point(lambda v: max(0, v - 120) * 2))
+        try:  # a small word reads best on its own and big, but a wide button's words may be further off
+            for pic, wide, tall, k in ((img, 50, 24, 6), (dark, 50, 24, 6), (img, 50, 24, 2), (bright, 80, 24, 6), (img, 110, 24, 6),
+                                       (img, 150, 32, 1), (dark, 150, 32, 2), (bright, 150, 32, 4)):
+                part = overlap((x - l - wide, y - t - tall, x - l + wide, y - t + tall), (0, 0, *img.size))
+                if part and part[2] - part[0] >= 40 and part[3] - part[1] >= 20:
+                    big = pic.crop(part).resize(((part[2] - part[0]) * k, (part[3] - part[1]) * k), Image.BICUBIC)
+                    out.append(lines_of(self.recognise(big, check), k, l + part[0], t + part[1]))
         except Refused:  # they pressed Stop
             raise
         except Exception as e:
