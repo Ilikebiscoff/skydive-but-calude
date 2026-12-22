@@ -3577,6 +3577,8 @@ class Ears:
         if self.using not in rungs and self.moved == pick:  # a game has taken the memory since, but it still works
             return
         if not speech_files(name):
+            if talking() == "off":  # it can wait until you want to talk
+                return
             size = SPEECH.get(name, (0, 3.1))[1]
             if free_space() < size + 2:
                 log(f"better speech needs {size + 2:.1f} GB of disk space")
@@ -6230,7 +6232,7 @@ class App(Pane):
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
         now = settings()
-        self.choice(p, "Talking", "“Hands open”: while this window is.", "talk",
+        self.choice(p, "Talking", "“Hands open”: while this window is open.", "talk",
                     [("Off", "off"), ("Hands open", "app"), ("Any time", "always")], talking())
         self.choice(p, "While I talk", "Sends each sentence as you say it.", "live",
                     [("Off", False), ("On", True)], bool(now.get("live")))
@@ -6246,7 +6248,7 @@ class App(Pane):
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
         self.choice(p, "Instant commands", "Quick things, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
-        self.choice(p, "Speech", "Better speech is a 1.6 GB download,\nand needs an NVIDIA card.", "speech_model",
+        self.choice(p, "Speech", "Better: 1.6 GB download, NVIDIA only.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
 
