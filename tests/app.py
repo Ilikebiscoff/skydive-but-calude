@@ -34,7 +34,7 @@ try:
     server = subprocess.Popen([srv['command'], *srv['args']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); wait(h.Named('Server').exists, 60)
     # (the old server fetches updates by itself too, so put the old file back once it has started)
     time.sleep(6); disk.write_text(code.replace(f'VERSION = "{h.VERSION}"', 'VERSION = "2.9"', 1).replace(h.UPDATE_URL, feed), encoding='utf-8', newline='')
-    subprocess.Popen([str(h.HOME / 'Hands.exe')]); old = wait(lambda: win('Hands'), 60) and win('Hands'); time.sleep(5); snap('app_update')
+    subprocess.Popen([h.find_uv('uvw'), 'run', '--script', str(disk), '--open']); old = wait(lambda: win('Hands'), 60) and win('Hands'); time.sleep(5); snap('app_update')
     if h.version_of(disk.read_text(encoding='utf-8')) == (2, 9):
         pc.focus(old); time.sleep(.5)
         for x in ['tab'] * 8 + ['enter']: pc.key([], x); time.sleep(.15)
