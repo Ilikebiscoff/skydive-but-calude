@@ -1,8 +1,26 @@
-ready 21:10:49
-read_screen
-do
-do_together
-look
-show
-pointed_at
-use_screen
+## _options 0.0s ok
+
+## do_together {"jobs": [{"job": "game", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}]}, {"job": "note", "actions": [{"op": "open", "name": "notepad"}, {"op": "type", "text": "Shopping list\nmilk"}]}]} 0.0-5.9s
+Job game: still going. Carry on with the others, then use read_screen or do with this job name: that waits for it, and says how it went.
+Job note: Done: opened Notepad; typed 18 characters.
+<screen>
+Window: *Untitled - Notepad (notepad.exe)
+[1] Document Text Editor = 'Shopping list milk'
+[2] Button Line up
+[3] Button Line down
+[4] Button Column left
+[5] Button Column right
+[6] Text Ln 2, Col 5
+[7] Text 100%
+[8] Text Windows (CRLF)
+[9] Text UTF-8
+[10] MenuItem System
+[11] Button Minimize
+[12] Button Maximize
+[13] Button Close
+[14] MenuItem File
+[15] MenuItem Edit
+[16] MenuItem Format
+[17] MenuItem View
+[18] MenuItem Help
+</screen>
