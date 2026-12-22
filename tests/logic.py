@@ -110,7 +110,7 @@ class Now:
     def submit(s,f,*a): F=h.concurrent.futures.Future(); F.set_result(busy[0]); return F
 def bar():
     b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic(); b.pool=Now(); b.pc=b.sending=b.asked=None; b.pending=[]; b.live=True; b.send_now=False
-    b.live_sent=b.asked_at=b.held=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
+    b.settled=True; b.live_sent=b.asked_at=b.held=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
     class M: config=lambda s,**k: None
     b.mic=M(); b.s.speaking.set(); b.s.last_speech=time.time(); return b
 def turn(b,n=3):
@@ -224,3 +224,29 @@ h.HOME.mkdir(); run=h.subprocess.run; h.subprocess.run=lambda *a,**k: None; asse
 h.HOME.mkdir(); gone.clear(); rm=h.remove_folder; h.remove_folder=lambda p: False; assert h.uninstall(False)==[str(h.HOME)] and not gone   # says so, and stays in Windows' list
 h.remove_folder,h.subprocess.run=rm,run; h.HOME,h.close_hands,h.big_downloads,h.claude_configs,h.find_uv=keep; os.environ.clear(); os.environ.update(had); sys.modules.pop('winreg') if real is None else sys.modules.update(winreg=real)
 print('app ok')
+# what each one is doing, stopping one of them, and cursors that go once it's finished
+sv,d=desk(); box=h.Inbox(h.CURSORS); f=Fake(); sv.hands=h.Hands(f,sv.s); f.items=[I('Button','Play',rect=(0,0,9,9))]; sv.call('do',{'actions':[{'op':'click','name':'Play'}]})
+assert sv.s.unsaved and box.get() is None and sv.s.cursors['Claude']['hidden'] and sv.s.cursors['Claude']['text']=='Done: clicked Play'   # noted, but not saved while Claude waits
+w=lambda t:{'op':'wait','seconds':t}; sv,d=desk(); threading.Timer(.4,sv.stop_job,('a',)).start(); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),w(3),go]},{'job':'b','actions':[op('y'),w(1),go]}]})
+assert 'Stopped' in out[0] and 'clicked Go' in out[1] and time.time()-t<2.5 and set(sv.s.cursors)=={'b'} and not sv.s.stop.is_set(),out
+sv.stop_job('b'); assert not sv.s.cursors and 'stopped this job' in sv.call('do',{'job':'b','actions':[go]})[0]; sv.stop_job('nobody'); sv.stop_job(None)
+b=h.Bar.__new__(h.Bar); b.crowd={}; b.lines=lambda: []; b.list_jobs=lambda w: None; b.point=lambda n,c: b.drawn.append(n); b.drawn=[]
+cur=lambda **k: {**dict(x=1,y=1,text='t',slot=1,busy=True,n=1),**k}
+b.herd({'a':cur(),'Claude':cur(hidden=True)}); assert set(b.crowd)=={'a'} and not b.finished(b.crowd['a'])
+b.herd({'a':cur(busy=False,n=2)}); c=b.crowd['a']; c['win']=1; assert not b.finished(c); b.drawn=[]; c['seen']-=2; b.tidy(); assert b.finished(c) and b.drawn==['a'] and 'a' in b.crowd
+print('activity ok')
+# faster: when to send, and when to accept a looser name
+assert h.patience('Open Spotify.')<h.patience('Open the')==h.SEND_AFTER
+e=h.Ears(h.Shared()); e.model=1; e.load=lambda: None; e.transcribe=lambda a: 'Hi there.'; e.s.last_speech=5.0; e.s.transcribing=1; e.jobs.put((0,None,True)); threading.Thread(target=e.work,daemon=True).start(); time.sleep(.2)
+assert e.s.last_speech==5.0 and e.s.transcribing==0 and e.s.ui.get_nowait()==('heard','Hi there.')      # turning speech into text no longer restarts the wait
+f=Fake(); hd=h.Hands(f,h.Shared()); f.items=[I('Button','Play jazz',rect=(0,0,9,9))]; t=time.time(); assert hd.find('Play').name=='Play jazz' and .25<time.time()-t<.6
+f.items=[I('Button','Play jazz',rect=(0,0,9,9))]; threading.Timer(.15,lambda: f.items.append(I('Button','Play',rect=(9,9,20,20)))).start(); assert hd.find('Play').name=='Play'   # the exact one, just about to appear
+n=[0]
+def busy(x): n[0]+=1; return [I('Button','Play jazz',rect=(0,0,9,9)),I('Text',f'Loading {n[0]}',rect=(0,0,9,9))]
+f.scan=busy; t=time.time(); hd.find('Play'); assert time.time()-t>=.8                                  # still loading, so it waits as long as before
+print('faster ok')
+# updating by hand
+U=T/'feed.bat'; app=T/'app.py'; app.write_text('VERSION = "2.9"\n'); feed=lambda v,end='main()': U.write_text(f'x\n{h.MARKER}\nVERSION = "{v}"\n{end}\n')
+h.HOME=T; feed('2.10'); assert h.newest(U.as_uri())==(2,10) and h.update(app,url='') and '2.10' in app.read_text() and not h.update(app,url='')
+feed('2.11','broken('); assert h.newest(U.as_uri())==() and not h.update(app,U.as_uri()) and h.newest('file:///nowhere')==()
+print('update ok')

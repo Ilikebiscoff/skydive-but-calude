@@ -25,7 +25,8 @@ is also where Hands looks for updates.
 | Move the mouse | Take over; Claude waits |
 | Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
 
-**The Hands window** shows whether Claude is connected, and has the settings, updates, repair, a problem
+**The Hands window** shows whether Claude is connected and everything it's doing, with a Stop button for each
+thing. It also has a button to install the newest version, the settings, repair, a problem
 report to copy, and the uninstaller. Claude can't click or type in it.
 
 **Uninstall:** open Hands and choose Uninstall, or use Windows' list of installed apps. It asks first, then

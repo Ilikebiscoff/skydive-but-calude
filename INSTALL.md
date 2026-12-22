@@ -29,7 +29,10 @@ Open **Hands** from the Start menu for settings, help and the uninstaller.
 
 ## Already have it?
 
-You shouldn't need to download it again. Hands updates itself:
+You shouldn't need to download it again. Open **Hands** from the Start menu, press **Install newest update**, then
+**Restart Claude**.
+
+Hands also updates itself. If your window doesn't have that button yet:
 
 1. Quit Claude fully and open it again.
 2. Wait about a minute.

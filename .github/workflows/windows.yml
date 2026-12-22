@@ -4,7 +4,7 @@ permissions: {contents: write}
 jobs:
   run:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
       - name: Hands.exe, like a double-click
@@ -48,6 +48,14 @@ jobs:
           .venv\Scripts\python tests\e2e.py *> results\e2e.txt
           Copy-Item "$env:USERPROFILE\.hands\frozen.log" results\frozen.txt -ErrorAction SilentlyContinue
           Copy-Item "$env:USERPROFILE\.hands\hands.log" results\log.txt -ErrorAction SilentlyContinue
+      - name: how fast, next to the version that's out now
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          $env:PYTHONUTF8 = "1"; git fetch -q --depth 1 origin main; mkdir old_src | Out-Null; cmd /c "git show FETCH_HEAD:src/hands.py > old_src\hands.py"
+          foreach ($v in 'old_src','src') { Get-Process claude,python -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+            "== $(Select-String '^VERSION = .*' "$v\hands.py" | % { $_.Matches.Value })" *>> results\speed.txt; .venv\Scripts\python tests\speed.py $v *>> results\speed.txt }
       - name: the real Claude app, signed out
         shell: pwsh
         continue-on-error: true
@@ -59,7 +67,7 @@ jobs:
       - name: the app window, then a real uninstall
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: |
           $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"; $env:PYTHONUTF8 = "1"
           Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force

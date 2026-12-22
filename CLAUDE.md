@@ -42,7 +42,9 @@ job gets `stopped`, so one that was only thinking still hears about it. Jobs exi
 own sub-agents reportedly can't reach desktop extensions. If they can, each just uses its own job name.
 
 **Cursors:** `Hands.tell()` posts where each job is and what it's doing to `cursors.json`, and `Bar.herd()`
-draws them. They're only pictures: click-through, never focused, kept out of screenshots. Never put typed
+draws them. Each goes about a second after its job finishes. The app window's Activity page lists the same
+file, including Claude's ordinary work (`hidden`, so no extra cursor), and can stop one job (`stop_job()`).
+They're only pictures: click-through, never focused, kept out of screenshots. Never put typed
 text in one.
 
 **Hands' own windows** (`OWN`): tkinter buttons have no names in UI Automation, so `RISKY` can't judge them.
@@ -51,6 +53,12 @@ pop-up through `Bar.catch_up()`.
 
 **Uninstalling:** `uninstall()` must never call `log()`, which would bring the folder back. It leaves Claude's
 own extension files alone, because the app keeps a list of them, and leaves uv, which other programs may use.
+
+**Updating from the window:** `App.get_update()` installs the newest version and reopens itself. Claude keeps the
+server it started with, so the window compares `Named("Server <version>")` and offers `restart_claude()`.
+
+**Speed:** `patience()` sets how long a pause counts as finished. `tests/speed.py` times this version next to
+the published one, in `results/speed.txt`. Most of the rest is Claude thinking, so save round trips.
 
 **Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
 `_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds

@@ -79,7 +79,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.9"
+VERSION = "2.10"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -169,6 +169,8 @@ window and they run at the same time. Start each job with open or url, and pass 
 later calls. If several agents use these tools, each needs its own job name. For one thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
+- Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
+extra one keeps the user waiting.
 - Use keyboard shortcuts when they're quicker. When finished, say so in one short sentence.
 - If they ask how to do something, or to be shown, use `show` to point at the screen and let \
 them do it. Only use `use_screen` when they ask to change monitor.
@@ -309,6 +311,7 @@ class Shared:
         self.steps = 0
         self.box = None          # the one screen Claude may use, or None for all
         self.apart = False       # True when the person has another monitor to themselves
+        self.unsaved = False     # there's news in cursors for the app window
         self.cursors = {}        # name -> where that job is on screen, and what it's doing
         self.points = {}         # id -> something you pointed at
         self.ui = queue.Queue()  # (kind, data) messages for the window
@@ -389,17 +392,20 @@ class Hands:
         want, start = plain(name), time.time()
         if not want:
             raise Refused("That name is empty.")
-        word = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)")
+        word, was = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)"), None
         while True:
             self.check_stop()
             self.scan()
-            # A looser match has to wait a moment, in case the exact one is about to appear.
-            best = self.seek(want, word, time.time() - start >= min(0.8, wait / 2))
+            # A looser match has to wait a moment, in case the exact one is about to appear. That's
+            # less likely once the screen has stopped changing.
+            now = [(i.kind, i.name) for i in self.items.values()]
+            best = self.seek(want, word, time.time() - start >= min(0.3 if now == was else 0.8, wait / 2))
+            was = now
             if best:
                 return best
             if time.time() - start > wait:
                 raise Refused(f'Nothing called "{name}" appeared.')
-            time.sleep(0.08)
+            time.sleep(0.05)
 
     def seek(self, want, word, loose):
         """The best match on screen now. Whole words only, so "Play" never means "Delete playlist"."""
@@ -509,11 +515,12 @@ class Hands:
     def tell(self, text, spot=None, busy=True):
         """Move this job's cursor, and say what it's up to. Claude gets one too when it works on its
         own screen, because the real mouse stays with you."""
-        if not (self.job or self.s.apart) or self.s.stop.is_set() or self.stopped:
+        if self.s.stop.is_set() or self.stopped:
             return
+        plain_sight = not (self.job or self.s.apart)  # you can see the real mouse, so no extra cursor
         name = self.job.name if self.job else "Claude"
         c = dict(self.s.cursors.get(name) or {"slot": self.job.slot if self.job else 0, "n": 0})
-        if not spot and "x" not in c:  # nowhere yet: the middle of its window
+        if not spot and "x" not in c and not plain_sight:  # nowhere yet: the middle of its window
             try:
                 l, t, r, b = self.pc.rect(self.pc.target().hwnd)
                 spot = (l + r) // 2, (t + b) // 2
@@ -521,8 +528,11 @@ class Hands:
                 pass
         if spot:
             c["x"], c["y"] = map(int, spot)
-        c.update(text=clean(text, 40), busy=busy, n=c["n"] + 1)
+        c.update(text=clean(text, 40), busy=busy, n=c["n"] + 1, at=time.time(), hidden=plain_sight)
         self.s.cursors[name] = c
+        if plain_sight:  # only for the app window's list, so don't hold Claude up to save it
+            self.s.unsaved = True
+            return
         post(CURSORS, self.s.cursors.copy())
 
     @staticmethod
@@ -699,11 +709,13 @@ class Hands:
         want = plain(name)
         word = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)")
         limit = min(float(a.get("seconds", 5)), 15) if op == "wait" else 3.0
+        was = None
         while want and not self.pc.menu_open():  # another job would close an open menu
             self.check_stop()
             self.scan()
-            waited = time.time() - start
-            if waited > limit or self.seek(want, word, waited > 0.8):
+            waited, now = time.time() - start, [(i.kind, i.name) for i in self.items.values()]
+            loose, was = waited > (0.3 if now == was else 0.8), now
+            if waited > limit or self.seek(want, word, loose):
                 self.patience = 0.2
                 break
             yield True
@@ -1881,23 +1893,30 @@ def version_of(code):
     return tuple(int(n) for n in m[1].split(".")) if m else ()
 
 
+def newest(url=UPDATE_URL):
+    """Download the newest version, ready for update(). Returns its number, or () if that failed."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=8) as f:
+            text = f.read(5_000_000).decode("utf-8")
+        code = text[text.index(MARKER):]
+        compile(code, "update", "exec")  # refuse a damaged or half-finished file
+        if not code.rstrip().endswith("main()"):
+            raise ValueError("incomplete download")
+        if version_of(code):
+            put_file(HOME / "update.py", code)
+        return version_of(code)
+    except Exception as e:
+        log(f"update check: {type(e).__name__}: {e}")
+        return ()
+
+
 def update(app=None, url=UPDATE_URL):
     """Swap in a newer version if there is one. Any problem keeps the current version."""
     app, saved = app or Path(__file__), HOME / "update.py"
     if url:
-        try:
-            import urllib.request
-            req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
-            with urllib.request.urlopen(req, timeout=8) as f:
-                text = f.read(5_000_000).decode("utf-8")
-            code = text[text.index(MARKER):]
-            compile(code, "update", "exec")  # refuse a damaged or half-finished file
-            if not code.rstrip().endswith("main()"):
-                raise ValueError("incomplete download")
-            if version_of(code):
-                put_file(saved, code)
-        except Exception as e:
-            log(f"update check: {type(e).__name__}: {e}")
+        newest(url)
     try:
         code = saved.read_text(encoding="utf-8")
         if version_of(code) > version_of(app.read_text(encoding="utf-8")):
@@ -2071,8 +2090,7 @@ class Ears:
                     self.s.ui.put(("heard", text))
             except Exception as e:
                 log(f"speech: {e}")
-            finally:
-                self.s.last_speech = time.time()
+            finally:  # ("heard" goes first, so once nothing's left here every word is on its way)
                 with self.s.lock:
                     self.s.transcribing -= 1
 
@@ -2151,6 +2169,11 @@ def whole(text):
             and not UNFINISHED.search(text))
 
 
+def patience(text):
+    """How long a pause means you've finished: shorter once it sounds like a whole sentence."""
+    return SEND_AFTER * (0.6 if whole(text) else 1)
+
+
 def rests(trail):
     """Where the mouse stopped while you talked, in order: up to three places."""
     stops = []
@@ -2182,6 +2205,7 @@ class Bar:
         self.sending = None
         self.trail = []  # where the mouse has been while you talk
         self.live = bool(settings().get("live"))  # send each sentence while you're still talking
+        self.settled = True  # every word said so far has been turned into text
         self.live_sent = 0.0  # when this turn of talking last sent something, or 0
         self.asked, self.asked_at, self.held = None, 0.0, 0.0  # is Claude still busy?
         self.send_no = 0  # goes up on Stop, which cancels anything waiting to be sent
@@ -2480,6 +2504,7 @@ class Bar:
     def herd(self, news):
         """The latest on every job. Move its cursor and update its line in the strip."""
         now, was = time.time(), self.lines()
+        news = {n: d for n, d in news.items() if not d.get("hidden")}
         for name in [n for n in self.crowd if n not in news]:
             self.shoo(name)
         for name, d in news.items():
@@ -2495,8 +2520,14 @@ class Bar:
         for name, c in list(self.crowd.items()):
             if now - c["seen"] > (75 if c["data"]["busy"] else 15):
                 self.shoo(name)
+            elif c["win"] and self.finished(c):  # its line in the strip stays a bit longer
+                self.point(name, c)
         if was != self.lines():
             self.list_jobs(was)
+
+    @staticmethod
+    def finished(c):
+        return not c["data"]["busy"] and time.time() - c["seen"] > 1.2
 
     def shoo(self, name):
         c = self.crowd.pop(name)
@@ -2532,7 +2563,7 @@ class Bar:
     def point(self, name, c):
         """Draw one cursor: an arrow with a label. You can click straight through it."""
         d, z, tk = c["data"], self.z, self.tk
-        if not self.show_cursors or "x" not in d:
+        if not self.show_cursors or "x" not in d or self.finished(c):
             if c["win"]:
                 c["win"].destroy()
                 c["win"] = c["at"] = None
@@ -2805,6 +2836,8 @@ class Bar:
         self.root.after(80, self.pump)
 
     def _pump(self):
+        # Checked before collecting the words, so nothing finished in between gets left behind.
+        settled = self.settled = self.s.transcribing <= 0
         while True:
             try:
                 kind, data = self.s.ui.get_nowait()
@@ -2867,8 +2900,8 @@ class Bar:
             self.send_live()
             return
         # Once you've been quiet for a moment, send everything you said in one go.
-        finished = self.s.quiet() and time.time() - self.s.last_speech > SEND_AFTER
-        if self.send_now and self.s.transcribing <= 0 and not self.s.speaking.is_set():
+        finished = settled and self.s.quiet() and time.time() - self.s.last_speech > patience(" ".join(self.pending))
+        if self.send_now and settled and not self.s.speaking.is_set():
             finished, self.send_now = True, False
         if self.pending and finished:
             text, self.pending = " ".join(self.pending), []
@@ -2881,19 +2914,19 @@ class Bar:
     def send_live(self):
         """ "While I talk": send each finished sentence, and leave the mic on for the next."""
         now = time.time()
-        quiet = now - self.s.last_speech if self.s.quiet() else 0
+        quiet = now - self.s.last_speech if self.settled and self.s.quiet() else 0
         if self.ears.on and self.live_sent and quiet > LIVE_QUIET and now - self.live_sent > LIVE_QUIET:
             self.toggle_mic()  # you've finished, so don't pick up other people talking
             if not self.pending:
                 self.tell("Stopped listening.", 4)
-        done = self.send_now and self.s.transcribing <= 0 and not self.s.speaking.is_set()
+        done = self.send_now and self.settled and not self.s.speaking.is_set()
         if not self.pending:
             self.held = 0.0
             if done:
                 self.send_now = False
             return
         text = " ".join(self.pending)
-        if (done or quiet > SEND_AFTER or whole(text)) and self.claude_free():
+        if (done or quiet > patience(text) or whole(text)) and self.claude_free():
             self.pending.clear()
             self.live_sent, self.held = now, 0.0
             if done:
@@ -2996,14 +3029,14 @@ def type_into_claude(pc, text, wanted=lambda: True):
     if box:
         pc.dodge(*box.centre)
         pc.mouse(*box.centre, "left", False, False, None)
-        time.sleep(0.12)
+        time.sleep(0.08)
     else:
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:
             break
         pc.type(text[i:i + 60])
-    time.sleep(0.2)
+    time.sleep(0.1)
     lost = pc.u.GetForegroundWindow() != hwnd
     if lost or not wanted():  # take back what was typed, so it can't be sent later by mistake
         pc.focus(hwnd)
@@ -3056,6 +3089,8 @@ class Server:
         """Get everything ready before Claude's first request."""
         self.here, self.bar, self.turn = Named("Server"), Named("VoiceBar"), Named("Input")
         self.here.create()
+        self.mine = Named(f"Server {VERSION}")  # so the app window can tell if Claude has an old one
+        self.mine.create()
         # Finish loading everything now. Windows can lock up if a library is loaded later, while
         # another thread is waiting to hear from Claude.
         self.pool.submit(self._ready).result()
@@ -3079,6 +3114,16 @@ class Server:
         post(CURSORS, {})
         log(f"stopped: {why}")
 
+    def stop_job(self, name):
+        """Stop one job from the app window, and leave the others going."""
+        hands = self.jobs.get(name)
+        if not hands:
+            return
+        hands.stopped = True
+        self.s.cursors.pop(name, None)
+        post(CURSORS, self.s.cursors.copy())
+        log("stopped: one job, from the app window")
+
     def _poll(self):
         """Hear from the voice bar, tell it what's happening, and keep it open."""
         inbox, wanted, tries, started = Inbox(CONTROL), True, 0, 0.0
@@ -3092,6 +3137,11 @@ class Server:
                     self.s.steps = 0
                 elif word == "quit":
                     wanted = False
+                elif isinstance(word, dict):
+                    self.stop_job(word.get("stop"))
+                if self.s.unsaved:
+                    self.s.unsaved = False
+                    post(CURSORS, self.s.cursors.copy())
                 news = None
                 while not self.s.ui.empty():
                     kind, data = self.s.ui.get_nowait()
@@ -3193,7 +3243,7 @@ class Server:
                 if over:
                     return out
                 started = True
-                time.sleep(0.1 if out else 0)  # out: it's only waiting for something
+                time.sleep(0.05 if out else 0)  # out: it's only waiting for something
         finally:
             hands.used = time.time()
             if hands.stopped:
@@ -3752,6 +3802,24 @@ def in_claude():
     return False
 
 
+def restart_claude(where=r"\\WindowsApps\\Claude|\\AnthropicClaude\\"):
+    """Close the Claude app and open it again. Only the desktop app: Claude Code's own program has the
+    same name, but lives somewhere else."""
+    code = ("$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
+            "Where-Object { $_.ExecutablePath -match $env:H_WHERE } | ForEach-Object { "
+            "Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }")
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    subprocess.run(["powershell", "-NoProfile", "-Command", code], env={**env, "H_WHERE": where},
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=0x08000000)
+    apps = start_apps()
+    name = match_app("claude", apps)
+    if not name:
+        return False
+    time.sleep(1.5)  # let it finish closing, or the new one hands over to the old one and quits
+    subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + apps[name]])
+    return True
+
+
 def close_hands():
     """End every running part of Hands, except the uninstaller."""
     code = ("$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object { "
@@ -3886,12 +3954,13 @@ class Pane:
 class App(Pane):
     """The Hands window: how it's doing, settings, help and uninstalling."""
     # (the names on the left, and each one's method below)
-    PAGES = ("Home", "Settings", "Help", "Uninstall")
+    PAGES = ("Home", "Activity", "Settings", "Help", "Uninstall")
 
     def __init__(self):
         self.ui, self.shown = queue.Queue(), ""
         self.again = Inbox(APP_OPEN)
-        self.window(APP_TITLE, 660, 500)
+        self.rows, self.stale, self.sure = {}, False, False
+        self.window(APP_TITLE, 660, 540)
         tk, px = self.tk, self.px
         side = tk.Frame(self.root, bg=Bar.CARD, width=px(150))
         side.pack(side="left", fill="y")
@@ -3915,7 +3984,12 @@ class App(Pane):
         self.open("Home")
         self.names = {}
         self.tick()
-        threading.Thread(target=list_in_windows, daemon=True).start()
+        self.watch()
+        threading.Thread(target=self.begin, daemon=True).start()
+
+    def begin(self):
+        list_in_windows()
+        self.ui.put(("newest", newest()))
 
     def open(self, name):
         for n, b in self.tabs.items():
@@ -3934,10 +4008,24 @@ class App(Pane):
         row = self.row(p, (16, 0))
         self.button(row, "Talk", self.talk, hot=True)
         self.button(row, "Stop Claude", self.stop)
-        self.words(p, "Try saying", 11, bold=True, gap=(26, 6))
+        self.words(p, "Updates", 11, bold=True, gap=(24, 4))
+        self.fresh = self.words(p, "Checking for a newer version...", 10, Bar.DIM)
+        row = self.row(p, (8, 0))
+        self.getter = self.button(row, "Install newest update", self.get_update)
+        self.again_button = self.button(row, "Restart Claude", self.restart)
+        self.again_button.pack_forget()  # only when it's needed
+        self.words(p, "Try saying", 11, bold=True, gap=(24, 4))
         for line in ("“Open Spotify and play some jazz”", "“Open the calculator, and with another agent open Notepad”",
                      "“What's this?” with your mouse on something", "“Show me where to change the volume”"):
             self.words(p, line, 10, Bar.DIM, gap=(0, 3))
+
+    def activity(self, p):
+        self.words(p, "What Claude is doing", 16, bold=True, gap=(0, 10))
+        self.idle = self.words(p, "Nothing right now. When Claude is working, everything it's doing shows up here, "
+                                  "and you can stop each one.", 11, Bar.DIM)
+        self.list = self.tk.Frame(p, bg=Bar.BG)
+        self.list.pack(fill="x")
+        self.button(self.row(p, (16, 0)), "Stop everything", self.stop, hot=True)
 
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
@@ -3987,7 +4075,6 @@ class App(Pane):
                       "Claude app's settings. Hands' Stop button and checks only work when it's using Hands.",
                    10, Bar.DIM, gap=(0, 12))
         for name, about, cmd in (
-                ("Check for updates", "Hands also checks by itself each time Claude starts.", self.look_for_update),
                 ("Repair", "Runs setup again, for when something isn't working.", self.repair),
                 ("Copy problem report", "Copies the version and the last 60 log lines, to paste to Claude. It can "
                                         "include app and button names, so look before you share it.", self.report),
@@ -3995,6 +4082,9 @@ class App(Pane):
             row = self.row(p, (4, 0))
             self.button(row, name, cmd)
             self.words(p, about, 9, Bar.DIM, gap=(3, 7))
+        self.words(p, "Make it faster", 11, bold=True, gap=(8, 2))
+        self.words(p, "Most of the wait is Claude thinking. In the Claude app, pick a quicker model and turn off "
+                      "extended thinking.", 9, Bar.DIM)
         self.note = self.words(p, "", 10, Bar.HOT, gap=(6, 0))
 
     def uninstall(self, p):
@@ -4023,16 +4113,109 @@ class App(Pane):
         run_plain("--uninstall")
         self.root.destroy()
 
-    def look_for_update(self):
-        self.note.config(text="Checking...")
+    def get_update(self):
+        """Download the newest version, get anything it needs, then open it."""
+        self.getter.config(state="disabled")
+        self.fresh.config(text="Downloading...", fg=Bar.DIM)
 
-        def look():
-            update()
+        def work():
+            found = newest()
+            update(url="")
             now = version_of(Path(__file__).read_text(encoding="utf-8"))
-            self.ui.put(f"Version {'.'.join(map(str, now))} is ready. Quit and reopen Claude to use it."
-                        if now > version_of(f'VERSION = "{VERSION}"') else f"You have the newest version ({VERSION}), "
-                        "or Hands couldn't reach the internet.")
-        threading.Thread(target=look, daemon=True).start()
+            if now <= version_of(f'VERSION = "{VERSION}"'):
+                self.ui.put(("newest", found))
+                return
+            self.ui.put(("busy", "Installing. This can take a minute..."))
+            done = subprocess.run([find_uv() or "uv", "run", "--script", str(Path(__file__).resolve()), "--prepare"],
+                                  stdin=subprocess.DEVNULL, capture_output=True, cwd=str(Path.home()),
+                                  creationflags=0x08000000).returncode == 0
+            self.ui.put(("open new", None) if done else (
+                "say", "Couldn't download everything it needs. Check your internet, then use Help, Repair."))
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_new(self):
+        """Swap this window for the new version's."""
+        subprocess.Popen([find_uv("uvw") or "uvw", "run", "--script", str(Path(__file__).resolve()), "--open"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         cwd=str(Path.home()), creationflags=0x08000000)
+        self.root.destroy()
+
+    def restart(self):
+        if not self.sure:
+            self.sure = True
+            self.again_button.config(text="Yes, restart Claude")
+            self.fresh.config(text="This closes the Claude app and opens it again. Anything it's doing now will stop.")
+            return
+        self.sure = False
+        self.again_button.config(text="Restart Claude")
+        self.fresh.config(text="Restarting Claude...")
+
+        def work():
+            if not restart_claude():
+                self.ui.put(("say", "Couldn't find the Claude app. Close it and open it again yourself."))
+        threading.Thread(target=work, daemon=True).start()
+
+    def news(self, kind, data):
+        self.getter.config(state="normal")
+        if kind == "say":
+            self.fresh.config(text=data, fg=Bar.HOT)
+        elif kind == "busy":
+            self.fresh.config(text=data)
+            self.getter.config(state="disabled")
+        elif kind == "open new":
+            self.open_new()
+        elif not self.stale:
+            mine = version_of(f'VERSION = "{VERSION}"')
+            new = data > mine
+            self.fresh.config(text=f"Version {'.'.join(map(str, data))} is out." if new else
+                              f"You have the newest version ({VERSION})." if data else
+                              "Couldn't check for updates. Are you online?", fg=Bar.HOT if new else Bar.DIM)
+            self.getter.config(bg=Bar.HOT if new else Bar.LIFT)
+
+    def watch(self):
+        """Keep the Activity page up to date. Rows stay put, so a button never moves as you click it."""
+        try:
+            if self.shown == "Activity":
+                try:
+                    found = json.loads(CURSORS.read_text(encoding="utf-8"))["data"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    found = None  # being saved this instant
+                if found is not None:
+                    now = time.time()
+                    up = self.names["Server"].exists()
+                    self.show_rows({n: d for n, d in found.items()
+                                    if up and now - d.get("at", 0) < (120 if d["busy"] else 45)})
+        except Exception as e:
+            log(f"activity: {type(e).__name__}: {e}")
+        self.root.after(250, self.watch)
+
+    def show_rows(self, found):
+        for name in [n for n in self.rows if n not in found]:
+            self.rows.pop(name)[0].destroy()
+        for name, d in found.items():
+            if name not in self.rows:
+                f = self.tk.Frame(self.list, bg=Bar.CARD)
+                f.pack(fill="x", pady=(self.px(8), 0))
+                dot = self.tk.Label(f, text="●", bg=Bar.CARD, font=("Segoe UI", 12))
+                dot.pack(side="left", padx=(self.px(12), self.px(8)), pady=self.px(10))
+                b = self.button(f, "Stop", lambda n=name: self.stop_one(n), side="right")
+                b.pack_configure(padx=self.px(10))
+                self.tk.Label(f, text=name, bg=Bar.CARD, fg=Bar.FG, font=("Segoe UI", 11, "bold")).pack(side="left")
+                text = self.tk.Label(f, bg=Bar.CARD, anchor="w", font=("Segoe UI", 10))
+                text.pack(side="left", fill="x", expand=True, padx=self.px(10))
+                self.rows[name] = f, dot, text
+            _, dot, text = self.rows[name]
+            dot.config(fg=Bar.COLOURS[d["slot"] % len(Bar.COLOURS)] if d["busy"] else Bar.DIM)
+            text.config(text=d["text"], fg=Bar.FG if d["busy"] else Bar.DIM)
+        if found and self.idle.winfo_manager():
+            self.idle.pack_forget()
+        elif not found and not self.idle.winfo_manager():
+            self.idle.pack(fill="x", before=self.list)
+        if not found:
+            self.list.config(height=1)
+
+    def stop_one(self, name):
+        post(CONTROL, "stop" if name == "Claude" else {"stop": name})
 
     def report(self):
         try:
@@ -4062,7 +4245,20 @@ class App(Pane):
             if self.again.get():  # opened a second time
                 self.front()
             while not self.ui.empty():
-                self.note.config(text=self.ui.get_nowait())
+                self.news(*self.ui.get_nowait())
+            self.names["mine"] = self.names.get("mine") or Named(f"Server {VERSION}")
+            stale = on and not self.names["mine"].exists()
+            if stale != self.stale:  # Claude keeps the version it started with
+                self.stale = stale
+                (self.again_button.pack if stale else self.again_button.pack_forget)(
+                    **({"side": "left", "padx": (0, self.px(8))} if stale else {}))
+                self.fresh.config(text=f"Version {VERSION} is installed, but Claude is still using the old one. Restart "
+                                       "Claude to finish." if stale else f"You have the newest version ({VERSION}).",
+                                  fg=Bar.HOT if stale else Bar.DIM)
+                self.again_button.config(bg=Bar.HOT)
+                self.getter.config(bg=Bar.LIFT)
+        except self.tk.TclError:  # this window has just closed
+            return
         except Exception as e:
             log(f"app: {type(e).__name__}: {e}")
         self.root.after(1000, self.tick)
