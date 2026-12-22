@@ -557,7 +557,7 @@ class Desk(Fake):
     def type(s,t): s.ev.append((s.job.name,'type',t))
 def desk(screen=0):
     h.save_settings(screen=screen); sv=h.Server(); sv.turn=L(); d=Desk(); sv.hands=h.Hands(d,sv.s); f_=sv.follow; sv.follow=lambda c,a: (time.sleep({'b':.03,'c':.06}.get(c.job,0)),f_(c,a)); return sv,d   # (b and c start just after a, so the checks know the order)
-op=lambda n:{'op':'open','name':n}; go={'op':'click','name':'Go'}; w=lambda t:{'op':'wait','seconds':t}
+op=lambda n:{'op':'open','name':n}; go={'op':'click','name':'Go'}; w=lambda t,**k:{'op':'wait','seconds':t,'exact':True}
 for scr in (0,1):
     sv,d=desk(scr); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'A','actions':[op('x'),w(1),go]},{'job':'b','actions':[op('y'),w(1),go]},{'job':'c','actions':[op('z'),go]}]}); t=time.time()-t
     assert t<1.8 and [o[:6] for o in out]==['Job a:','Job b:','Job c:'] and all('clicked Go' in o for o in out),(t,out)   # two 1s waits overlap
@@ -573,6 +573,13 @@ threading.Timer(.3,sv.halt,('t',)).start(); t=time.time(); out=sv.call('do_toget
 sv.s.stop.clear(); assert 'stopped this job' in sv.call('do',{'job':'b','actions':[go]})[0]                  # b was idle, so it hears about it now
 assert 'b' not in sv.jobs and 'opened' in sv.call('do',{'job':'b','actions':[op('y')]})[0]
 sv.call('do',{'job':'d','actions':[op('q')]}); threading.Timer(.3,sv.cancel,('do',{'job':'b'})).start(); out=sv.call('do_together',{'jobs':[{'job':'b','actions':[w(3)]},{'job':'d','actions':[w(1),go]}]}); assert 'Stopped' in out[0] and 'clicked Go' in out[1] and not sv.s.stop.is_set(),out   # cancelling one leaves the other
+keep_,h.SHARE=h.SHARE,.5; sv,d=desk(0); sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x')]},{'job':'b','actions':[op('y')]}]})
+t=time.time(); out=sv.call('do',{'job':'a','actions':[w(1.5,exact=True),go]}); assert time.time()-t<1 and 'a: still going' in out[0] and '(b)' in out[0],out   # b has nothing to do, so Claude gets on with it
+out=sv.call('do',{'job':'b','actions':[go]}); assert 'clicked Go' in out[0] and time.time()-t<1.3,out; out=sv.call('read_screen',{'job':'a'}); assert 'Before this: Done: waited; clicked Go' in out[0] and [e[0] for e in d.ev if e[1]=='click']==['b','a'],(out,d.ev)
+arg={'job':'a','actions':[w(3,exact=True),go]}; n_=len(d.ev); assert 'still going' in sv.call('do',arg)[0]; sv.halt('t'); assert 'Stopped' in sv.call('read_screen',{'job':'a'})[0] or sv.s.stop.is_set(); time.sleep(.3); assert len(d.ev)==n_   # Stop reaches it all the same
+sv.s.stop.clear(); sv,d=desk(0); sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x')]},{'job':'b','actions':[op('y')]}]}); arg={'job':'a','actions':[w(3,exact=True),go]}; threading.Timer(.2,sv.cancel,('do',arg)).start(); t=time.time(); out=sv.call('do',arg); assert time.time()-t<.5 and 'Stopped' in out[0] and not d.ev[2:] ,(out,d.ev)   # so does Claude dropping it
+sv,d=desk(0); sv.call('do',{'job':'a','actions':[op('x')]}); t=time.time(); out=sv.call('do',{'job':'a','actions':[w(1,exact=True),go]}); assert time.time()-t>=1 and 'clicked Go' in out[0]   # nothing else to do: it waits, as before
+h.SHARE=keep_
 # a slow app doesn't hold the others up, and Claude hears from the quick ones first
 # a word that was missed, beside one that wasn't: close up, it says something else, and reading it a bit differently after the question is fine
 H,p,sh=game('Heading','Edit'); at_=lambda: (H.run('look',{}),{'op':'click','x':(260-H.shot[0])/H.shot[2],'y':(88-H.shot[1])/H.shot[2],'label':'that spot'})[1]; assert 'clicked that spot' in do(H,at_()) and not p.asked and p.ev
@@ -625,6 +632,31 @@ h.LEARNED.unlink(); H,p=app_(); assert 'Last time' not in H.describe(True)   # f
 for bad in ('','[]','{"paint.exe":[]}','{"paint.exe":{"file":{}}}','{"paint.exe":{"file":3}}'): h.LEARNED.write_text(bad); H,p=app_(); assert 'Last time' not in H.describe(True),bad
 h.LEARNED.write_text('{}'); big=h.Lessons(); [big.add('a%d'%(k%70),'k%d'%k,'k',['x%d'%k],True) for k in range(300)]; assert len(big.apps)<=60; h.LEARNED.unlink()
 print('learning ok')
+# pauses end when the screen is ready, but not before
+def after(H,p,**when):   # {seconds: names on screen}
+    def click(it,x,y,*a): p.ev.append(it.name); [threading.Timer(float(k[1:])/10,lambda v=v: p.show(*v)).start() for k,v in when.items()]
+    p.click=click
+def timed(H,*a): t=time.time(); out=do(H,*a); return time.time()-t,out
+def as_job(H,p,job):
+    H.job=job; p.all=lambda: []; p.adopt=lambda had: None; return H
+P,W_={'op':'click','name':'Play'},lambda n,**k: {'op':'wait','seconds':n,**k}
+H,p=app_(start=('Play','x')); after(H,p,_5=('Worlds','Back','New world')); t,out=timed(H,P,W_(6)); assert 1.3<t<2.6 and 'New world' in out,t   # settled: a second after it changed
+H,p=app_(start=('Play','x')); after(H,p,_5=('Worlds','Play','New')); t,out=timed(H,P,W_(6),P); assert t<1.8 and p.ev==['Play','Play'],(t,p.ev)   # the next thing to click has the same name as the last: it waits for the new screen
+H,p=app_(start=('Play','x')); t,out=timed(H,P,W_(2)); assert t>=2,t                                        # nothing changed: the whole pause
+H,p=app_(start=('Play','x')); after(H,p,_1=('Loading 5%','b','c')); t,out=timed(H,P,W_(3)); assert t>=3,t   # still loading: the same
+H,p=app_(start=('Play','x')); after(H,p,_1=('A','b','c'),_7=('D','e','f'),_14=('G','h','i'),_21=('J','k','l')); t,out=timed(H,P,W_(6)); assert t>3,t   # still changing
+H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); t,out=timed(H,P,W_(2.5,exact=True)); assert t>=2.5,t   # they asked for a delay
+H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); do(H,P); time.sleep(.3); H.describe(True); t,out=timed(H,W_(2)); assert t>=2,t   # Claude has seen this screen, and still wants to wait
+H,p=app_(start=('Play','1:02')); H.describe(True); a_=H.sight(p.win); p.show('Play','1:03'); H.scan(); assert H.alike(a_,H.sight(p.win))   # a clock isn't a change
+H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); as_job(H,p,h.Job('a')); t,out=timed(H,P,W_(6)); assert 1<t<2.4 and 'Worlds' in out,(t,out)   # the same in a job
+H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); threading.Timer(.5,H.s.stop.set).start(); t,out=timed(H,P,W_(6)); assert t<1 and 'Stopped by the user' in out,(t,out)
+keep_,h.DEAD_CLICK=h.DEAD_CLICK,.6   # a click that did nothing
+for job in (None,h.Job('a')):
+    H,p=app_(start=('Play','x')); as_job(H,p,job); t,out=timed(H,P,{'op':'wait','name':'Worlds','seconds':5}); assert t<2 and 'may not have worked' in out,(t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_3=('Starting','x'),_15=('Worlds','x')); t,out=timed(H,P,{'op':'wait','name':'Worlds','seconds':5}); assert 'found Worlds' in out,(t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); do(H,P); t,out=timed(H,{'op':'wait','name':'Worlds','seconds':1.5}); assert t>=1.4 and 'appeared' in out,(t,out)   # it looked, and wants to wait
+h.DEAD_CLICK=keep_
+print('waits ok')
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
     d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]
@@ -748,7 +780,7 @@ print('app ok')
 # what each one is doing, stopping one of them, and cursors that go once it's finished
 sv,d=desk(); box=h.Inbox(h.CURSORS); f=Fake(); sv.hands=h.Hands(f,sv.s); f.items=[I('Button','Play',rect=(0,0,9,9))]; sv.call('do',{'actions':[{'op':'click','name':'Play'}]})
 assert sv.s.unsaved and box.get() is None and sv.s.cursors['Claude']['hidden'] and sv.s.cursors['Claude']['text']=='Done: clicked Play'   # noted, but not saved while Claude waits
-w=lambda t:{'op':'wait','seconds':t}; sv,d=desk(); threading.Timer(.4,sv.stop_job,('a',)).start(); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),w(3),go]},{'job':'b','actions':[op('y'),w(1),go]}]})
+w=lambda t,**k:{'op':'wait','seconds':t,'exact':True}; sv,d=desk(); threading.Timer(.4,sv.stop_job,('a',)).start(); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),w(3),go]},{'job':'b','actions':[op('y'),w(1),go]}]})
 assert 'Stopped' in out[0] and 'clicked Go' in out[1] and time.time()-t<2.5 and set(sv.s.cursors)=={'b'} and not sv.s.stop.is_set(),out
 sv.stop_job('b'); assert not sv.s.cursors and 'stopped this job' in sv.call('do',{'job':'b','actions':[go]})[0]; sv.stop_job('nobody'); sv.stop_job(None)
 b=h.Bar.__new__(h.Bar); b.crowd={}; b.lines=lambda: []; b.list_jobs=lambda w: None; b.point=lambda n,c: b.drawn.append(n); b.drawn=[]

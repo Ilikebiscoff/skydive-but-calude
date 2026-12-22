@@ -124,6 +124,10 @@ release from the live download, on the `scan` branch: after publishing, move `OL
 the published one, in `results/speed.txt`. `Hands.quick()` re-checks one listed thing (`PC.again`) instead of
 re-reading the window, and falls back to a full read if in any doubt. `tests/see.py` times ways of seeing. Most of the rest is Claude thinking, so save round trips.
 
+**Waiting:** `wait` without a name is the most it can take: `pausing()` ends it once the screen differs from `before` and has settled,
+unless it says `BUSY` or the wait is `exact` (a delay the user asked for). `dead()` gives up early when a click changed nothing.
+`Server.share()` hands back a slow job while another has nothing to do.
+
 **Learning apps:** `Lessons` keeps what each button led to in `learned.json` ({app: {button: {name, shows, odd}}}), on this PC only.
 `about_to()` notes the screen before a click, `learn()` compares it after, and `ahead()` adds "Last time, these led to" inside
 `<screen>`, so Claude can send a whole run in one `do`. It's only a hint: every click is still found on the real screen and goes through
@@ -189,7 +193,8 @@ the old version.
 
 ## Not proven yet
 
-Reading and clicking in the real Minecraft is unproven: the tests use a stand-in with plain letters, not its pixel font.
+The owner's log of 2.18 shows it working in the real Minecraft (menus read, clicked by name, a world made), and pressing the real
+app's Send now. The tests use a stand-in for both.
 The tests use a stand-in for the Claude app (`tests/fake`), recorded speech, and one screen split in
 two. A real spoken request through the real Claude app, a real mic and two real monitors still need
-trying, and so does what the real app does to a tool call on Send now. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.
+trying. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.

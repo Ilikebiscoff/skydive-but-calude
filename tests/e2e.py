@@ -45,17 +45,17 @@ async def main():
             ok('bar sends to Claude',g,repr(SENT.read_text())); await asyncio.sleep(.6); ok('your window gets the focus back',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
             # sending while Claude is working must not mix the text up
             f.write_text(''); await do({'op':'open','name':'notepad'})
-            job=asyncio.create_task(do({'op':'wait','seconds':1.5},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'A'*300},{'op':'key','keys':'ctrl+s'}))
+            job=asyncio.create_task(do({'op':'wait','seconds':1.5,'exact':True},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'A'*300},{'op':'key','keys':'ctrl+s'}))
             await asyncio.sleep(.3); bar_type('second message'); tx,d,_=await job; g=await wait(lambda:'second message\n' in SENT.read_text(),15); await asyncio.sleep(.5)
             ok('no mixing while busy', g and f.read_text()=='A'*300, (tx[:200],SENT.read_text(),f.read_text()[:40]))
             # stop button
-            job=asyncio.create_task(do({'op':'wait','seconds':5},{'op':'type','text':'NO'})); await asyncio.sleep(.5); bar_type('stop'); tx,d,_=await job
-            ok('stop works','Stopped' in tx and d<3,f'{d:.1f}s {tx}'); bar_type('carry on'); await wait(lambda:'carry on' in SENT.read_text()); tx,_,_=await do({'op':'wait','seconds':.1})
+            job=asyncio.create_task(do({'op':'wait','seconds':5,'exact':True},{'op':'type','text':'NO'})); await asyncio.sleep(.5); bar_type('stop'); tx,d,_=await job
+            ok('stop works','Stopped' in tx and d<3,f'{d:.1f}s {tx}'); bar_type('carry on'); await wait(lambda:'carry on' in SENT.read_text()); tx,_,_=await do({'op':'wait','seconds':.1,'exact':True})
             ok('new request clears stop','Stopped' not in tx,tx[:80])
             # cancel from Claude
-            try: await asyncio.wait_for(do({'op':'wait','seconds':5}),.8)
+            try: await asyncio.wait_for(do({'op':'wait','seconds':5,'exact':True}),.8)
             except asyncio.TimeoutError: pass
-            tx,d,_=await do({'op':'wait','seconds':.1}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
+            tx,d,_=await do({'op':'wait','seconds':.1,'exact':True}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
             # a new message while Claude is working: sent now, and what it was doing carries on even if the app drops the call
             import mcp.types as mt
             async def drop(rid,job):
@@ -63,12 +63,12 @@ async def main():
                 try: return (await job)[0]
                 except Exception as e: return f'{type(e).__name__}: {e}'
             f.write_text(''); await do({'op':'open','name':'notepad'}); await asyncio.sleep(4.5); bar_type('do the first thing slowly'); await wait(lambda:'first thing slowly\n' in SENT.read_text(),12); await asyncio.sleep(.5)
-            rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':5},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'kept going'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.5); t=time.time(); bar_type('and another thing')
+            rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':5,'exact':True},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'kept going'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.5); t=time.time(); bar_type('and another thing')
             g=await wait(lambda: f'now {h.ASK}and another thing' in NOTES.read_text(),9); d=time.time()-t; ok('send now: straight away, in the middle of a tool call',g and d<4.5 and 'and another thing\n' in SENT.read_text() and f.read_text()=='',f'{d:.1f}s {NOTES.read_text()!r}')
             print('  the dropped call:',(await drop(rid,job))[:100]); await asyncio.sleep(.3); ok('send now: your window keeps the focus',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
             tx,_,_=await call('read_screen'); ok('send now: the first thing carries on, and Claude is told',f.read_text()=='kept going' and 'carried on' in tx and 'has ended: Done:' in tx,(f.read_text(),tx[:300]))
             ok('send now: only ever that button','wrong' not in NOTES.read_text() and 'Send now: pressed 1 of 1' in h.LOG.read_text(encoding='utf-8'),[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Send now' in l][-3:])
-            await asyncio.sleep(h.CUT_IN); rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':2},{'op':'type','text':'NO'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.6); await drop(rid,job); await asyncio.sleep(2.5); ok('send now: without a new message, dropping a call still stops it','NO' not in f.read_text(),f.read_text())
+            await asyncio.sleep(h.CUT_IN); rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':2,'exact':True},{'op':'type','text':'NO'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.6); await drop(rid,job); await asyncio.sleep(2.5); ok('send now: without a new message, dropping a call still stops it','NO' not in f.read_text(),f.read_text())
             tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
             tx,d,_=await do({'op':'click','names':['9','Add','8','Equals']}); tx2,_,_=await call('read_screen',{'find':'17'}); ok('a run of clicks in one go','17' in tx2.split('Window')[-1] and 'clicked Equals' in tx and 'Button' not in tx2,f'{d:.2f}s {tx[:80]} {tx2[:200]}')
             c_=pc.target().hwnd; r_=pc.rect(c_); u.SetWindowPos(c_,None,r_[0]+60,r_[1]+40,0,0,0x15); await do({'op':'click','names':['6','Add','7','Equals']}); tx2,_,_=await call('read_screen',{'find':'13'}); ok('clicks where things are after the window moves','13' in tx2 and 'Nothing with' not in tx2,tx2[:200]); u.SetWindowPos(c_,None,r_[0],r_[1],0,0,0x15)
@@ -104,6 +104,9 @@ async def main():
             tx3,_,_=await call('read_screen'); raw=h.LEARNED.read_text(encoding='utf-8') if h.LEARNED.exists() else ''; print('  learned:',tx3[-700:]); ok('learning: next time it says what File opens, two steps ahead','Last time' not in tx and 'File: ' in tx3.split('Last time')[-1] and 'Page Setup' in tx3.split('Last time')[-1] and 'Portrait' in tx3.split('Last time')[-1],(one[0][:200],tx2[:300]))
             ok('learning: nothing you wrote is kept',raw and 'private' not in raw,raw[:600]); two=await do({'op':'click','name':'File'}); print(f'  opening a menu: {one[1]:.2f}s the first time, {two[1]:.2f}s once it knows')
             t=time.time(); tx,_,_=await do({'op':'click','name':'File'},{'op':'click','name':'Page Setup'},{'op':'click','name':'Landscape'},{'op':'click','name':'Cancel'}); ok('learning: the whole run in one go','clicked Cancel' in tx,(f'{time.time()-t:.2f}s',tx[:300]))
+            await do({'op':'open','name':'calculator'}); tx,d,_=await do({'op':'open','name':'notepad'},{'op':'wait','seconds':10}); ok('waits: a pause ends when the window is ready',d<6 and 'notepad' in tx,(f'{d:.1f}s',tx[:120]))
+            tx,d,_=await do({'op':'key','keys':'ctrl+p'},{'op':'wait','seconds':10}); ok('waits: and when a box has opened',d<5 and 'Print' in tx,(f'{d:.1f}s',tx[:200])); await do({'op':'click','name':'Cancel'})
+            tx,d,_=await do({'op':'click','name':'File'},{'op':'key','keys':'escape'},{'op':'wait','seconds':3,'exact':True}); ok('waits: a delay you asked for is kept',d>=3,f'{d:.1f}s')
             h.save_settings(learn=False); tx,_,_=await call('read_screen'); ok('learning: off means off','Last time' not in tx,tx[-200:]); h.save_settings(learn=True)
             # ---- several jobs at once, sharing the mouse
             subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
@@ -114,7 +117,7 @@ async def main():
             tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('9','8')},{'job':'one','actions':note('first note')},{'job':'two','actions':note('second note')}]}); print(tx[:1500]); shot('jobs.png')
             r_=await reads('sums','one','two'); ok('jobs: three at once, each in its own window',"'17'" in r_['sums'] and "'first note'" in r_['one'] and "'second note'" in r_['two'],(f'{d:.1f}s',{k:v[:260] for k,v in r_.items()}))
             tx,_,_=await call('do',{'job':'one','actions':[{'op':'type','text':' and more'}]}); r_=await reads('one','two'); ok('jobs: carry on with one later','and more' in r_['one'] and 'and more' not in r_['two'],{k:v[:200] for k,v in r_.items()})
-            t=time.time(); both=await asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':3}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':3}]})); ok('jobs: separate agents overlap',time.time()-t<5.5 and all('waited' in x[0] for x in both),f'{time.time()-t:.1f}s')
+            t=time.time(); both=await asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':3,'exact':True}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':3,'exact':True}]})); ok('jobs: separate agents overlap',time.time()-t<5.5 and all('waited' in x[0] for x in both),f'{time.time()-t:.1f}s')
             tx,_,im=await call('look',{'job':'sums'}); (R/'look_job.jpg').write_bytes(base64.b64decode(im[0].data)); ok('jobs: look brings its window forward','calc' in pc.info(u.GetForegroundWindow()).exe,pc.info(u.GetForegroundWindow()))
             tx,_,_=await call('do',{'job':'two','actions':[{'op':'key','keys':'alt+f4'},{'op':'wait','seconds':.5}]}); ok("jobs: follows its own window's pop-up box","Save" in tx,tx[:400])
             async def lose(yes):   # losing work is the user's choice, so answer the question like they would
@@ -125,7 +128,7 @@ async def main():
             up,tx=await lose(True); tx2,_,_=await call('do',{'job':'two','actions':[{'op':'type','text':'WRONG'}]}); r_=await reads('one'); ok("jobs: a closed window never spills into another job's",'has closed' in tx2 and 'WRONG' not in r_['one'],(tx[:150],tx2[:200]))
             tx,_,_=await call('do_together',{'jobs':[{'job':'cmd','actions':[{'op':'open','name':'command prompt'},{'op':'type','text':'dir'}]},{'job':'one','actions':[{'op':'type','text':' still fine'}]}]}); r_=await reads('one'); ok('jobs: terminal still blocked, the other job carries on','is blocked' in tx and 'still fine' in r_['one'],tx[:300])
             [u.PostMessageW(x,0x10,0,0) for x in pc.all() if 'command prompt' in pc.info(x).title.lower()]; await asyncio.sleep(1); tx,_,_=await call('do',{'job':'two','actions':note('again')})
-            job=asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]})); await asyncio.sleep(.6); h.post(h.CONTROL,'stop'); t=time.time(); both=await job
+            job=asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':5,'exact':True},{'op':'type','text':'NO'}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':5,'exact':True},{'op':'type','text':'NO'}]})); await asyncio.sleep(.6); h.post(h.CONTROL,'stop'); t=time.time(); both=await job
             ok('jobs: stop stops them all',time.time()-t<2 and all('Stopped' in x[0] for x in both),[x[0][:80] for x in both]); tx,_,_=await call('do',{'job':'sums','actions':[{'op':'click','name':'7'}]}); ok('jobs: an idle job hears about the stop','stopped this job' in tx,tx[:100]); h.post(h.CONTROL,'go'); await asyncio.sleep(.5)
             # ---- a launcher that's slow, hides itself and starts its game as another program, while other jobs carry on
             fm=Path('tests/fake_minecraft').resolve(); st=fm/'state.txt'; st.write_text(''); bp=Path(sys.base_prefix); cp=__import__('shutil').copy; cp(bp/'python.exe',bp/'MinecraftLauncher.exe'); cp(bp/'pythonw.exe',bp/'javaw.exe')
@@ -203,7 +206,7 @@ async def main():
             tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('6','8')},{'job':'note','actions':note('jobs note')},{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Form page','seconds':15},{'op':'click','name':'Your name'},{'op':'type','text':'Ann'},{'op':'click','name':'Greet'}]}]}); print('  jobs:',f'{d:.1f}s',report(0),tx[:1500]); shot('jobs_apart.png')
             await asyncio.sleep(.4); r_=await reads('sums','note','web'); ok('apart: three jobs at once',"'14'" in r_['sums'] and "'jobs note'" in r_['note'] and 'hi Ann' in r_['web'],{k:v[:260] for k,v in r_.items()}); ok('apart: jobs leave your window alone',mine.read_text()=='0123456789'*4 and u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()))
             cur=lambda n: u.FindWindowW(None,f'Hands cursor: {n}'); report(0)  # each job's own cursor
-            job=asyncio.create_task(call('do_together',{'jobs':[{'job':'sums','actions':[{'op':'click','name':'7'},{'op':'wait','seconds':3}]},{'job':'note','actions':[{'op':'type','text':'!'},{'op':'wait','seconds':3}]}]})); await asyncio.sleep(2)
+            job=asyncio.create_task(call('do_together',{'jobs':[{'job':'sums','actions':[{'op':'click','name':'7'},{'op':'wait','seconds':3,'exact':True}]},{'job':'note','actions':[{'op':'type','text':'!'},{'op':'wait','seconds':3,'exact':True}]}]})); await asyncio.sleep(2)
             cs=[cur('sums'),cur('note')]; tips=[(pc.rect(x)[0]+3,pc.rect(x)[1]+3) for x in cs if x]; seven=next((i for i in pc.scan(next(x for x in pc.all() if 'calc' in pc.info(x).exe)) if i.name=='7' and i.kind=='Button'),None)
             aff=[]
             for x in cs: v=ctypes.c_uint(); u.GetWindowDisplayAffinity(ctypes.c_void_p(x),ctypes.byref(v)); aff.append(v.value)
@@ -211,10 +214,10 @@ async def main():
             under=[pc.at(*t) for t in tips]; ok('cursors: click straight through, and hidden from Claude',all(i and i.exe!='self' for i in under) and aff==[0x11,0x11],([i and (i.exe,i.name) for i in under],aff))
             await job; st=sum(v for k,v in seen.items() if k!='mine'); ok('cursors: never take your focus or mouse',st==0 and moved[0]==0 and u.GetForegroundWindow()==me,report(0))
             await asyncio.sleep(2); ok('cursors: gone once each job has finished',not cur('sums') and not cur('note'))
-            waits=lambda n: call('do_together',{'jobs':[{'job':j,'actions':[{'op':'wait','seconds':n},{'op':'scroll','direction':'up','amount':1}]} for j in ('sums','note')]})
+            waits=lambda n: call('do_together',{'jobs':[{'job':j,'actions':[{'op':'wait','seconds':n,'exact':True},{'op':'scroll','direction':'up','amount':1}]} for j in ('sums','note')]})
             job=asyncio.create_task(waits(4)); await asyncio.sleep(1.5); both=bool(cur('sums') and cur('note')); h.post(h.CONTROL,{'stop':'sums'}); await asyncio.sleep(.6); one=(bool(cur('sums')),bool(cur('note'))); tx,d,_=await job
             ok('activity: stop one job and the other carries on',both and one==(False,True) and 'Job sums: Stopped' in tx and 'scrolled up' in tx.split('Job note:')[1],(both,one,tx[:400]))
-            await do({'op':'wait','seconds':.1}); await asyncio.sleep(.4); seen_=json.loads(h.CURSORS.read_text())['data']; ok('activity: lists what Claude is doing',seen_.get('Claude',{}).get('text')=='Done: waited',seen_)
+            await do({'op':'wait','seconds':.1,'exact':True}); await asyncio.sleep(.4); seen_=json.loads(h.CURSORS.read_text())['data']; ok('activity: lists what Claude is doing',seen_.get('Claude',{}).get('text')=='Done: waited',seen_)
             tx,_,_=await call('do',{'job':'sums','actions':[{'op':'open','name':'calculator'}]}); job=asyncio.create_task(waits(5)); await asyncio.sleep(1.5); ok('cursors: back while they work',cur('sums') and cur('note'),tx[:200])
             h.post(h.CONTROL,'stop'); await asyncio.sleep(.6); await job; ok('cursors: gone when you press Stop',not cur('sums') and not cur('note')); told=[(await call('do',{'job':j,'actions':[{'op':'wait','seconds':0}]}))[0] for j in ('sums','note','web')]; ok('cursors: every job was told about the stop',all('topped' in x for x in told),told); h.post(h.CONTROL,'go'); await asyncio.sleep(.3)
             for n in range(3):  # five at once, over and over
