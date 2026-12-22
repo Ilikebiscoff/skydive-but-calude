@@ -53,7 +53,7 @@ It replaces an older version.
 | Ctrl+Alt+H does nothing | Open **Hands** from the Start menu and press **Talk** |
 | It can't hear you | Check Windows' microphone privacy settings. You can type in the pop-up instead |
 | Setup stops | Check your internet and free space, then press **Try again** |
-| Something else | In the Hands window, choose **Help**, then **Copy problem report**, and paste it to Claude. Read it first, because it can include app and button names |
+| Something else | In the Hands window, choose **Help**, then **Copy problem report**, and paste it to Claude. Read it first, because it can include app, button and agent names |
 
 ## Uninstall it
 
