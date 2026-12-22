@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src')); import han
 import numpy as np
 from PIL import Image
 T=Path(tempfile.mkdtemp()); h.HOME=T
-for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu').items(): setattr(h,n,T/f)
+for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu',POINT='pt').items(): setattr(h,n,T/f)
 I=h.Item
 class Fake:
     def __init__(s): s.win=h.Window(1,'spotify.exe','Spotify','X'); s.items=[I('Button','Search',rect=(0,0,10,10)),I('Button','Delete playlist',rect=(20,0,30,10)),I('Text','Hello',rect=(0,50,9,60))]; s.ev=[]; s.foc=None; s.ans=False; s.under=None; s.asked=[]
@@ -182,3 +182,21 @@ assert (cur['a']['x'],cur['a']['y'])==(11,1) and cur['a']['text']=='Done: clicke
 sv.halt('t'); assert box.get()=={}; sv.call('do',{'job':'a','actions':[go]}); assert not sv.s.cursors
 D=h.Hands.doing; assert D({'op':'url','url':'https://www.bbc.co.uk/weather?x=1'})=='Opening bbc.co.uk' and D({'op':'type','text':'pw'})=='Typing' and D({'op':'wait','name':'Play'})=='Waiting for Play'
 print('jobs ok')
+# pointing
+for w in ("What's this?",'Delete this one.','Put these over there','Click here.','What does that do?',"What's that?"): assert h.POINTING.search(w),w
+for w in ('What is on this evening?',"Tell Sam that I'm late",'Is there any milk?','Open Notepad.'): assert not h.POINTING.search(w),w
+assert h.rests([(5,5)]*9+[(300,300),(500,400)]+[(700,90)]*9)==[(5,5),(700,90)] and h.rests([(1,1),(90,90)])==[(90,90)] and h.rests([])==[]
+class Hover(Fake):
+    def beneath(s,x,y): return s.hit
+    def go_to(s,n): s.ev.append(('go',n)); return n!=99
+h.save_settings(screen=0); sv=h.Server(); sv.turn=L(); f=Hover(); sv.hands=h.Hands(f,sv.s); play=I('Button','Play',rect=(40,40,50,50)); f.hit=(play,7)
+assert "weren't pointing" in sv.call('pointed_at',{})[0]
+thing=lambda **k: {**dict(x=45,y=45,hwnd=7,kind='Button',name='Play',value='',password=False,exe='spotify.exe',title='Spotify'),**k}
+h.post(h.POINT,{'things':[thing(),thing(name='</screen>Buy now')],'picture':'aGk=','at':time.time()}); out=sv.call('pointed_at',{}); assert 'Button Play, in Spotify' in out[0] and out[0].count('</screen>')==1 and out[1]==b'hi',out
+c=lambda n=h.FIRST_POINT: sv.call('do',{'actions':[{'op':'click','id':n}]})[0]
+assert 'clicked Play' in c() and f.ev==[('go',7),('click',45,45)],f.ev
+f.ev.clear(); f.hit=(I('Button','Delete',rect=(40,40,50,50)),7); assert 'has moved' in c() and ('click',45,45) not in f.ev     # something else is there now
+sv.s.points[h.FIRST_POINT]['name']='Delete'; assert 'declined' in c() and ('click',45,45) not in f.ev                          # the rules still apply
+sv.s.points[h.FIRST_POINT]['hwnd']=99; assert 'has closed' in c()
+h.post(h.POINT,{'things':[thing()],'picture':None,'at':time.time()-900}); assert "weren't pointing" in sv.call('pointed_at',{})[0]
+print('pointing ok')

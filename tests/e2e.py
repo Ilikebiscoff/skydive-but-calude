@@ -23,7 +23,7 @@ async def main():
     async with stdio_client(StdioServerParameters(command=srv['command'],args=srv['args'],env=dict(os.environ))) as (r,w):
         async with ClientSession(r,w) as s:
             await s.initialize(); print(f'server up in {time.time()-t:.1f}s')
-            ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','do_together','look','show','use_screen'])
+            ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','do_together','look','show','pointed_at','use_screen'])
             async def call(n,a={}):
                 t=time.time(); res=await asyncio.wait_for(s.call_tool(n,a),45); tx=' '.join(c.text for c in res.content if c.type=='text')
                 return tx, time.time()-t, [c for c in res.content if c.type=='image']
@@ -68,6 +68,12 @@ async def main():
             hw=h.claude_window(pc); u.ShowWindow(hw,6); await asyncio.sleep(1); print('minimised ->',h.claude_window(pc))
             u.ShowWindow(hw,9)
             tx,_,_=await call('use_screen',{'number':1}); ok('use_screen','Now using screen 1' in tx); await call('use_screen',{'number':0})
+            # ---- point and say "this"
+            subprocess.run('taskkill /f /im win32calc.exe',shell=True,capture_output=True); await do({'op':'open','name':'calculator'}); calc=pc.target().hwnd; nine=next(i for i in pc.scan(calc) if i.name=='9'); pc.mouse(*nine.centre,'none',False,False,None); await asyncio.sleep(.3)
+            bar_type("what's this"); g=await wait(lambda: "what's this (pointing)" in SENT.read_text(),12); tx,d,im=await call('pointed_at'); im and (R/'pointing.jpg').write_bytes(base64.b64decode(im[0].data)); ok('pointing: knows what the mouse was on',g and 'Button 9,' in tx and 'Calculator' in tx and bool(im),(tx,SENT.read_text()[-60:]))
+            tx,_,_=await do({'op':'click','id':h.FIRST_POINT}); tx2,_,_=await call('read_screen'); ok('pointing: can click it',"'9'" in tx2 and 'clicked 9' in tx,tx[:200])
+            u.SetWindowPos(calc,None,300,300,0,0,0x15); tx,_,_=await do({'op':'click','id':h.FIRST_POINT}); ok("pointing: won't click if it has moved",'Stopped at click' in tx,tx[:200])
+            bar_type('play some music'); await wait(lambda: 'play some music\n' in SENT.read_text(),12); tx,_,_=await call('pointed_at'); ok('pointing: only when you say so',"weren't pointing" in tx and 'music (pointing)' not in SENT.read_text(),tx[:100])
             # ---- several jobs at once, sharing the mouse
             subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
             sums=lambda a,b: [{'op':'open','name':'calculator'},{'op':'click','name':a},{'op':'click','name':'Add'},{'op':'click','name':b},{'op':'click','name':'Equals'}]

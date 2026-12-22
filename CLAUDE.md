@@ -41,6 +41,11 @@ own sub-agents reportedly can't reach desktop extensions. If they can, each just
 draws them. They're only pictures: click-through, never focused, kept out of screenshots. Never put typed
 text in one.
 
+**Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
+`_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds
+"(pointing)" to the message. Claude then calls `pointed_at`. The name on screen never goes in the message
+itself, because it's untrusted. `Hands.pointed()` checks it's still there before a click.
+
 ## Changing something
 
 1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.

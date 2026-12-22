@@ -32,6 +32,10 @@ and look up the weather". Each job gets its own window, up to five at a time, an
 waiting for a page to load doesn't hold up the rest. Stop stops them all. It works best with Claude on its
 own monitor, because with a shared mouse you'll see the windows swap.
 
+**Point and say "this":** rest your mouse on something and say "what's this?", "click this" or "move it over
+here". Hands notes what the mouse was on, plus a small picture around it, and Claude can ask for them.
+It ignores password managers.
+
 **Cursors:** each job has its own coloured cursor with a label, like "music: Clicking Play", and the pop-up
 lists what they're all doing. On its own monitor, Claude gets one even when it's doing a single thing. You
 can click straight through them. Right-click the pop-up to turn them off.
