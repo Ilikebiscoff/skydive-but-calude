@@ -60,6 +60,10 @@ server it started with, so the window compares `Named("Server <version>")` and o
 **My apps:** `APP_KINDS` lists the kinds, and `settings()["apps"]` holds the picks. Claude opens by kind ("music") and
 `op_open` looks the pick up each time, so changes work without restarting Claude. `url` uses the picked browser.
 
+**What's new:** each release adds its version and plain-word changes to the top of `CHANGES` (`logic.py` checks). The
+page also shows a newer download's list, read by `changes_in()` without running it. `tests/updater.py` updates the last
+release from the live download, on the `scan` branch: after publishing, move `OLD` and `OLD_PAGES` in `scan.yml` up.
+
 **Speed:** `patience()` sets how long a pause counts as finished. `tests/speed.py` times this version next to
 the published one, in `results/speed.txt`. Most of the rest is Claude thinking, so save round trips.
 

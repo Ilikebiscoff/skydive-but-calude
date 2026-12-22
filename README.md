@@ -26,7 +26,7 @@ is also where Hands looks for updates.
 | Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
 
 **The Hands window** shows whether Claude is connected and everything it's doing, with a Stop button for each
-thing. It also has a button to install the newest version, the settings, repair, a problem
+thing. It also has a button to install the newest version, a list of what changed in each one, the settings, repair, a problem
 report to copy, and the uninstaller. Claude can't click or type in it.
 
 **My apps:** pick what Claude uses for music, notes, searching, email, messages, videos and writing. Then "play

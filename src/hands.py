@@ -20,6 +20,7 @@ Claude app (or each sentence as you go, with "While I talk" on). Claude then use
 
 Ctrl+Alt+H: open the pop-up and talk.   Esc twice: stop.   Move the mouse: take over.
 """
+import ast
 import asyncio
 import collections
 import concurrent.futures
@@ -37,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.11"
+VERSION = "2.12"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -115,6 +116,23 @@ SITES = {"YouTube Music (website)": "https://music.youtube.com", "Google Keep (w
 KIND = re.compile(rf"^(?:my |the |default )*({'|'.join(APP_KINDS)}|web browser)(?: app| player)?$", re.I)
 BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "firefox.exe": "Firefox",
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
+# The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
+CHANGES = [
+    ("2.12", ["This page: see what changed in each version, and what's in a new one before you install it."]),
+    ("2.11", ["My apps: pick what Claude uses for music, notes, searching, email, messages, videos and writing."]),
+    ("2.10", ["Activity: see everything Claude is doing, and stop just one thing.",
+              "A button to install the newest update, and one to restart Claude.",
+              "Cursors go away when their job is finished.",
+              "Faster: Claude gets your words about a second sooner."]),
+    ("2.9", ["The Hands window, with settings, help and an uninstaller.",
+             "A safer installer, which checks what it downloads."]),
+    ("2.8", ["Point at something and say \"this\".",
+             "Messages tell Claude to use Hands, not its own computer control."]),
+    ("2.7", ["Each agent gets its own cursor, with a label saying what it's doing.",
+             "Always asks before deleting something outside a text box."]),
+    ("2.6", ["Do several things at once, each in its own window."]),
+    ("2.5", ["While I talk: Claude starts on each sentence while you're still speaking."]),
+]
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -1944,6 +1962,28 @@ def browsers():
 def version_of(code):
     m = re.search(r'^VERSION = "(\d+(?:\.\d+)*)"', code, re.M)
     return tuple(int(n) for n in m[1].split(".")) if m else ()
+
+
+def changes_in(code):
+    """The change log inside a version of Hands, read without running it. [] if it hasn't got one."""
+    try:
+        at = re.search(r"^CHANGES = (\[.*?^\])", code, re.M | re.S)
+        return [(str(v), [str(line) for line in lines]) for v, lines in ast.literal_eval(at[1])] if at else []
+    except (ValueError, SyntaxError, TypeError):
+        return []
+
+
+def coming():
+    """What's in the downloaded version that this one hasn't got yet."""
+    try:
+        code = (HOME / "update.py").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    mine, new = version_of(f'VERSION = "{VERSION}"'), version_of(code)
+    if new <= mine:
+        return []
+    found = [(v, lines) for v, lines in changes_in(code) if version_of(f'VERSION = "{v}"') > mine]
+    return found or [(".".join(map(str, new)), ["No list of changes for this one."])]
 
 
 def newest(url=UPDATE_URL):
@@ -4009,7 +4049,7 @@ class Pane:
 class App(Pane):
     """The Hands window: how it's doing, settings, help and uninstalling."""
     # (the names on the left, and each one's method below)
-    PAGES = ("Home", "Activity", "My apps", "Settings", "Help", "Uninstall")
+    PAGES = ("Home", "Activity", "My apps", "Settings", "What's new", "Help", "Uninstall")
 
     def __init__(self):
         self.ui, self.shown = queue.Queue(), ""
@@ -4033,7 +4073,7 @@ class App(Pane):
             b.bind("<Return>", lambda e, b=b: b.invoke())
             b.pack(fill="x")
             self.tabs[name], self.pages[name] = b, tk.Frame(body, bg=Bar.BG)
-            getattr(self, name.lower().replace(" ", "_"))(self.pages[name])
+            getattr(self, name.lower().replace(" ", "_").replace("'", ""))(self.pages[name])
         tk.Label(side, text=f"Version {VERSION}", bg=Bar.CARD, fg=Bar.DIM, font=("Segoe UI", 9), anchor="w").pack(
             side="bottom", fill="x", padx=px(18), pady=px(14))
         self.open("Home")
@@ -4228,6 +4268,36 @@ class App(Pane):
         paint(now)
         self.paint = {**getattr(self, "paint", {}), key: paint}
 
+    def whats_new(self, p):
+        self.words(p, "What's new", 16, bold=True, gap=(0, 8))
+        box = self.tk.Frame(p, bg=Bar.BG)
+        box.pack(fill="both", expand=True)
+        t = self.log = self.tk.Text(box, bg=Bar.BG, fg=Bar.FG, bd=0, wrap="word", relief="flat", cursor="arrow",
+                                    font=("Segoe UI", 10), highlightthickness=0, padx=0, height=1, takefocus=0)
+        bar = self.tk.Scrollbar(box, command=t.yview)
+        t.config(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        t.pack(side="left", fill="both", expand=True)
+        px = self.px
+        t.tag_config("version", font=("Segoe UI", 12, "bold"), spacing1=px(12), spacing3=px(3))
+        t.tag_config("new", foreground=Bar.HOT)
+        t.tag_config("line", lmargin1=px(4), lmargin2=px(18), spacing3=px(3))
+        self.show_changes()
+
+    def show_changes(self):
+        t = self.log
+        t.config(state="normal")
+        t.delete("1.0", "end")
+        for v, lines in coming():
+            t.insert("end", f"Version {v}: ready to install, on the Home page\n", ("version", "new"))
+            for line in lines:
+                t.insert("end", f"•  {line}\n", "line")
+        for v, lines in CHANGES:
+            t.insert("end", f"Version {v}{'  (this one)' if v == VERSION else ''}\n", "version")
+            for line in lines:
+                t.insert("end", f"•  {line}\n", "line")
+        t.config(state="disabled")
+
     def help(self, p):
         self.words(p, "Help", 16, bold=True, gap=(0, 10))
         self.words(p, "If Claude uses its own computer control instead of Hands, turn off “computer use” in the "
@@ -4315,6 +4385,8 @@ class App(Pane):
         threading.Thread(target=work, daemon=True).start()
 
     def news(self, kind, data):
+        if kind == "newest":
+            self.show_changes()
         if kind == "apps":
             self.apps, self.browsers, self.usual = data
             self.narrow() if self.picking else self.show_picks()
@@ -4330,7 +4402,7 @@ class App(Pane):
         elif not self.stale:
             mine = version_of(f'VERSION = "{VERSION}"')
             new = data > mine
-            self.fresh.config(text=f"Version {'.'.join(map(str, data))} is out." if new else
+            self.fresh.config(text=f"Version {'.'.join(map(str, data))} is out. What's new lists the changes." if new else
                               f"You have the newest version ({VERSION})." if data else
                               "Couldn't check for updates. Are you online?", fg=Bar.HOT if new else Bar.DIM)
             self.getter.config(bg=Bar.HOT if new else Bar.LIFT)

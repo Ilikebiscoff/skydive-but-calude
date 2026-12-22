@@ -264,3 +264,11 @@ assert 'music: Deezer' in h.my_apps_text(); p.apps={'Music':'m'}; h.save_setting
 h.save_settings(apps={}); p.apps={}; assert opened('messages')==('url','https://web.whatsapp.com')
 assert [h.browser_name(x) for x in (r'C:\A\chrome.exe',r'C:\Opera GX\Launcher.exe',r'C:\Opera\opera.exe',r'C:\Games\launcher.exe','x.exe')]==['Google Chrome','Opera GX','Opera',None,None]
 print('my apps ok')
+# the change log: this version is on it, and a newer download's is read without running it
+nums=[h.version_of(f'VERSION = "{v}"') for v,_ in h.CHANGES]; assert h.CHANGES[0][0]==h.VERSION and nums==sorted(set(nums),reverse=True) and all(l and all(isinstance(x,str) for x in l) for _,l in h.CHANGES)
+src=Path(h.__file__).read_text(encoding='utf-8'); assert h.changes_in(src)==h.CHANGES and h.changes_in('VERSION = "9"')==[] and h.changes_in('CHANGES = [\n    (open("x"), ["a"]),\n]')==[] and h.changes_in('CHANGES = [\n  5,\n]')==[]
+up=h.HOME/'update.py'; up.unlink(missing_ok=True); assert h.coming()==[]
+up.write_text(src,encoding='utf-8'); assert h.coming()==[]
+up.write_text(src.replace(f'VERSION = "{h.VERSION}"','VERSION = "99.1"',1).replace('CHANGES = [\n','CHANGES = [\n    ("99.1", ["Flies."]),\n    ("99.0", ["Swims."]),\n',1),encoding='utf-8'); assert h.coming()==[('99.1',['Flies.']),('99.0',['Swims.'])]
+up.write_text('VERSION = "99.1"\n'); assert h.coming()[0][0]=='99.1'; up.unlink()
+print('changes ok')
