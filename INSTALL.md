@@ -1,6 +1,6 @@
 # Installing Hands
 
-You need a Windows PC, the internet, about 5 GB of free space, and a Claude account.
+You need a Windows PC, the internet, about 7 GB of free space, and a Claude account.
 
 ## Install it
 

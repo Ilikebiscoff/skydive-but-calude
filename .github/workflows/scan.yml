@@ -102,6 +102,6 @@ jobs:
           $env:PYTHONUTF8 = "1"; pip install -q uv
           New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
           Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord
-          (Get-Content src\hands.py) | Select-Object -First 17 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
-          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt winocr
+          (Get-Content src\hands.py) | Select-Object -First 23 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
+          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt
           .venv\Scripts\python tests\see.py src

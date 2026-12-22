@@ -33,12 +33,34 @@ is told "(Already done: ...)" in your words, never a window's title. `split_off(
 `Ears.peek()` listens ahead so they work without a pause.
 
 **Every message starts with `ASK`** ("Use the Hands tools: "), added in `Bar._send()`. Without it, Claude picked
-its own computer control on the owner's PC.
+its own computer control on the owner's PC. If `several()` is sure you asked for separate things, `AGENTS` goes after it,
+because Claude did them one by one anyway. It must stay quiet for one thing or dependent steps: `logic.py` lists plenty of
+phrases, so add any that go wrong. Neither may ever contain text from the screen.
+
+**Speech models:** `Ears.rungs()` lists them for this PC, best first: `BEST` on an NVIDIA card with memory to spare
+(`graphics_memory()`), then small.en, then base.en on the processor. `settle()` starts with the best one already downloaded, and
+`improve()` fetches a better one in the background and swaps it in between sentences. If one fails or gets slow (a game took
+the card), `hear()` steps down and the smaller one hears the same words. A model named in `speech_model` always wins.
+
+**Names it listens for:** `vocabulary()` gives the model a short list (`NAMES`, your picks, your apps) as `hotwords`. Measured, not
+guessed: it fixes "tell cord to..." (Claude), but a bare list stops the model writing full stops, which "While I talk" needs,
+so `hint()` always adds a sentence too. A long sentence full of names made it invent requests. Never put screen text in either,
+and keep `vad_filter` on: without it, noise turns into words.
 
 **While I talk** (`Bar.live`, off by default): `send_live()` sends each finished sentence (`whole()`)
-with the mic still on. `claude_free()` holds the next one while the Claude app shows its Stop button,
-because a message sent mid-answer may interrupt it. That relies on the button's name (`CLAUDE_BUSY`),
-which hasn't been checked against the real app yet.
+with the mic still on, one at a time and `LIVE_GAP` apart, whether or not Claude is busy.
+
+**Send now:** the Claude app queues a message sent while Claude is working (its changelog, 1.52386.0) and puts "Send now" on
+the first one, which stops the current reply. For every message, `_send_now()` presses that button through UI Automation: only
+a real button with exactly that name (`SEND_NOW`), on the page with the message box, for messages Hands sent. Not found: the message
+stays queued. `hands.log` gets one "Send now:" line each time. Neither that name nor `CLAUDE_BUSY` has been checked in the real app.
+
+**A new message isn't a Stop:** the app may drop the tool call it was waiting for. Just before Enter and before each press, the
+bar posts `{"joining": time}` to `control.json`. Every server reads it, and `Server.cancel()` within `CUT_IN` seconds of it lets
+the call carry on (`push_aside()`): its `Call` goes in `left`, and `meanwhile()` tells Claude in the next result. Without the
+notice, a dropped call stops as before. A real Stop raises `s.halts`, which ends every `Call` made before it, and `Bar.order()` never
+posts anything for an older message after "stop". Claude drops a job itself with `{"op": "stop"}` as the first step (`hands.over`).
+A plain `do` holds the PC until it's done, so `breathe()` lets the pop-up type while it's only waiting (`Named("Message")`).
 
 **Jobs** (`do_together`, or `job=` on the other tools): several things at once. Each job has its own
 `Hands` (ids, what it last saw) and `Job` (its windows, where it's typing), but shares the one `PC` and
@@ -50,6 +72,16 @@ own sub-agents reportedly can't reach desktop extensions. If they can, each just
 A job waiting for an app yields too (`PC.arriving`); `pending` and `fits()` stop two jobs taking each other's new
 window. `follow()` moves a job from a launcher to the game it started (by parent process). `do_together` stops waiting
 for slow jobs `KEEP_UP` seconds after the first is done: they're "still going", and the next call to one says how it ended.
+
+**Pictures** (games): `Hands.picture()` means UI Automation finds nothing but the window's own buttons. Then `PC.words()` reads
+the window with Windows' OCR (`Reader`) into items of kind `Words`, which have no `el`. Other windows over it are blacked out
+first. Names may be misread: `misread()` allows one wrong letter, and `sounds_risky()` is `RISKY` for misread words, so change
+them together. Results that end in a picture bring a small one along (`glance()`), and clicks are held for `HOLD` seconds.
+Only the server loads `Reader`: it brings an old `msvcp140.dll`, which could break the speech model in the pop-up. If OCR isn't
+there, everything works by `look`, x and y.
+
+**Log:** `Server.called()` notes each tool, like "do_together, 2 agents: video, minecraft", and `Hands.log()` puts the job's name
+first. Never log typed text or what was read from a picture.
 
 **Cursors:** `Hands.tell()` posts where each job is and what it's doing to `cursors.json`, and `Bar.herd()`
 draws them. Each goes about a second after its job finishes. The app window's Activity page lists the same
@@ -85,6 +117,8 @@ itself, because it's untrusted. `Hands.pointed()` checks it's still there before
 
 ## Changing something
 
+(New lines in hands.py's dependency list? `windows.yml` and `scan.yml` read its first 23 lines.)
+
 1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.
 2. `python build.py`
 3. Quick check on any computer: `pip install numpy pillow "mcp<2"`, then `python tests/logic.py`.
@@ -116,6 +150,8 @@ the old version.
 
 - The speech model often leaves out full stops, so "While I talk" takes a pause as the end of a
   sentence (`Ears.punctuate`). Test it with real audio: typed-in sentences hid this in 2.5.
+- A quiet microphone was never heard at all, because anything under a fixed loudness was ignored. `Ears.learn()` now sets that
+  level from your voice.
 - Delete, and "clear" (Ctrl+A, Delete), wiped whatever was selected when no text box had the focus, such
   as files in Explorer. Both now ask unless a text box is known to have it (`confirm_delete`).
 - **Never print to stdout in `--mcp`.** It's Claude's pipe.
@@ -133,6 +169,7 @@ the old version.
 
 ## Not proven yet
 
+Reading and clicking in the real Minecraft is unproven: the tests use a stand-in with plain letters, not its pixel font.
 The tests use a stand-in for the Claude app (`tests/fake`), recorded speech, and one screen split in
 two. A real spoken request through the real Claude app, a real mic and two real monitors still need
-trying. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.
+trying, and so does what the real app does to a tool call on Send now. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.

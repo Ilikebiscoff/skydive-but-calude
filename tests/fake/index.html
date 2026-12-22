@@ -1,4 +1,20 @@
-<title>Claude</title><body style="font:16px sans-serif"><input placeholder="Search chats"><h1>How can I help?</h1><p>Some text</p>
+<title>Claude</title><body style="font:16px sans-serif"><input placeholder="Search chats"><h1>How can I help?</h1><p>Some text about when to send now</p>
+<iframe style="position:fixed;top:10px;right:10px;width:260px;height:90px" srcdoc="<title>A page Claude made</title><button onclick='parent.wrong()'>Send now</button>"></iframe>
+<div id=q style="position:fixed;bottom:100px;left:100px"></div>
 <div style="position:fixed;bottom:30px;left:100px;right:100px;border:1px solid #999;padding:12px" contenteditable role="textbox" aria-multiline="true" aria-label="Write your prompt to Claude" id=b></div>
 <button id=s hidden style="position:fixed;bottom:4px;right:100px">Stop response</button>
-<script>const {ipcRenderer}=require('electron');b.addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();ipcRenderer.send('sent',b.innerText);b.innerText='';s.hidden=false;clearTimeout(window.t);window.t=setTimeout(()=>s.hidden=true,4000)}})</script>
+<script>
+// Like the real app since September 2026: a message sent while Claude is working waits, and the first one waiting has a
+// "Send now" button, which ends what Claude is doing and sends that message. "note" keeps a record for the tests.
+const {ipcRenderer}=require('electron'); let waiting=[],timer=0;
+const note=t=>ipcRenderer.send('note',t); window.wrong=()=>note('wrong');
+function send(t){ipcRenderer.send('sent',t);clearTimeout(timer);timer=setTimeout(done,t.includes('slowly')?9000:4000);show()}
+function done(){timer=0;waiting.length?send(waiting.shift()):show()}
+function show(){
+  s.hidden=!timer||!!b.innerText.trim();q.innerHTML='';
+  waiting.forEach((t,i)=>{const row=document.createElement('p');row.textContent=t+' ';q.append(row);if(i)return;
+    const now=document.createElement('button');now.textContent='Send now';now.onclick=()=>{note('now '+t);waiting.shift();send(t)};row.append(now)})}
+b.addEventListener('input',show);
+b.addEventListener('keydown',e=>{if(e.key!='Enter'||e.shiftKey)return;e.preventDefault();const t=b.innerText;b.innerText='';
+  if(timer){note('queued '+t);waiting.push(t);show()}else send(t)});
+</script>
