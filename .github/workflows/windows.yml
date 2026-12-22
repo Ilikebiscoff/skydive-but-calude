@@ -48,6 +48,14 @@ jobs:
           .venv\Scripts\python tests\e2e.py *> results\e2e.txt
           Copy-Item "$env:USERPROFILE\.hands\frozen.log" results\frozen.txt -ErrorAction SilentlyContinue
           Copy-Item "$env:USERPROFILE\.hands\hands.log" results\log.txt -ErrorAction SilentlyContinue
+      - name: the real Claude app, signed out
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force
+          winget install --id Anthropic.Claude -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity *> results\real_install.txt
+          .venv\Scripts\python tests\real_claude.py *> results\real_claude.txt
       - name: save
         shell: bash
         run: |

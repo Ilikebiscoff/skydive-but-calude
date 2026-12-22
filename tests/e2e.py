@@ -79,6 +79,10 @@ async def main():
             tx,_,_=await call('do',{'job':'one','actions':[{'op':'type','text':' and more'}]}); r_=await reads('one','two'); ok('jobs: carry on with one later','and more' in r_['one'] and 'and more' not in r_['two'],{k:v[:200] for k,v in r_.items()})
             t=time.time(); both=await asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':3}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':3}]})); ok('jobs: separate agents overlap',time.time()-t<5.5 and all('waited' in x[0] for x in both),f'{time.time()-t:.1f}s')
             tx,_,im=await call('look',{'job':'sums'}); (R/'look_job.jpg').write_bytes(base64.b64decode(im[0].data)); ok('jobs: look brings its window forward','calc' in pc.info(u.GetForegroundWindow()).exe,pc.info(u.GetForegroundWindow()))
+            tx,_,_=await call('do',{'job':'two','actions':[{'op':'key','keys':'alt+f4'},{'op':'wait','seconds':.5}]}); ok("jobs: follows its own window's pop-up box","Save" in tx,tx[:400])
+            tx,_,_=await call('do',{'job':'two','actions':[{'op':'click','name':"Don't Save"},{'op':'wait','seconds':.5}]}); tx2,_,_=await call('do',{'job':'two','actions':[{'op':'type','text':'WRONG'}]}); r_=await reads('one'); ok("jobs: a closed window never spills into another job's",'has closed' in tx2 and 'WRONG' not in r_['one'],(tx[:150],tx2[:200]))
+            tx,_,_=await call('do_together',{'jobs':[{'job':'cmd','actions':[{'op':'open','name':'command prompt'},{'op':'type','text':'dir'}]},{'job':'one','actions':[{'op':'type','text':' still fine'}]}]}); r_=await reads('one'); ok('jobs: terminal still blocked, the other job carries on','is blocked' in tx and 'still fine' in r_['one'],tx[:300])
+            [u.PostMessageW(x,0x10,0,0) for x in pc.all() if 'command prompt' in pc.info(x).title.lower()]; await asyncio.sleep(1); tx,_,_=await call('do',{'job':'two','actions':note('again')})
             job=asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]})); await asyncio.sleep(.6); h.post(h.CONTROL,'stop'); t=time.time(); both=await job
             ok('jobs: stop stops them all',time.time()-t<2 and all('Stopped' in x[0] for x in both),[x[0][:80] for x in both]); tx,_,_=await call('do',{'job':'sums','actions':[{'op':'click','name':'7'}]}); ok('jobs: an idle job hears about the stop','stopped this job' in tx,tx[:100]); h.post(h.CONTROL,'go'); await asyncio.sleep(.5)
             # ---- each on our own monitor: left half is yours, right half is Claude's
@@ -122,12 +126,22 @@ async def main():
             job=asyncio.create_task(no()); tx,d,_=await do({'op':'key','keys':'enter'}); await job; ok('apart: Tab to Buy now still asks','declined' in tx,tx[:200])
             tx,d,_=await do({'op':'click','name':'Secret'},{'op':'type','text':'x'}); ok('apart: password refused','password field' in tx,tx[:200])
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
+            async def no2():
+                e=time.time()+20
+                while not u.FindWindowW('#32770','Hands') and time.time()<e: await asyncio.sleep(.2)
+                await asyncio.sleep(.3); u.PostMessageW(u.FindWindowW('#32770','Hands'),0x111,7,0)
             page2=Path('q.html').resolve(); page2.write_text(page_form); u.SetForegroundWindow(me); pc.focus(me); await asyncio.sleep(.5); report(0)
             tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('6','8')},{'job':'note','actions':note('jobs note')},{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Form page','seconds':15},{'op':'click','name':'Your name'},{'op':'type','text':'Ann'},{'op':'click','name':'Greet'}]}]}); print('  jobs:',f'{d:.1f}s',report(0),tx[:1500]); shot('jobs_apart.png')
             await asyncio.sleep(.4); r_=await reads('sums','note','web'); ok('apart: three jobs at once',"'14'" in r_['sums'] and "'jobs note'" in r_['note'] and 'hi Ann' in r_['web'],{k:v[:260] for k,v in r_.items()}); ok('apart: jobs leave your window alone',mine.read_text()=='0123456789'*4 and u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()))
+            for n in range(3):  # five at once, over and over
+                kill=[x for x in pc.all() if pc.rect(x)[0]>=500 and pc.info(x).exe in ('notepad.exe','win32calc.exe')]; [subprocess.run(['taskkill','/f','/pid',str(pc.pid(x))],capture_output=True) for x in kill]; await asyncio.sleep(1)
+                tx,d,_=await call('do_together',{'jobs':[{'job':f'n{i}','actions':note(f'round {n} note {i}')+[{'op':'type','text':f' end {i}'}]} for i in range(4)]+[{'job':'sums','actions':sums(str(n+5),'8')}]}); r_=await reads('n0','n1','n2','n3','sums')
+                ok(f'apart: five jobs, round {n+1}',all(f"'round {n} note {i} end {i}'" in r_[f'n{i}'] for i in range(4)) and f"'{n+13}'" in r_['sums'] and u.GetForegroundWindow()==me and mine.read_text()=='0123456789'*4,(f'{d:.1f}s',{k:v[60:150] for k,v in r_.items()}))
+            page2.write_text('<title>Pay</title><h1>Pay page</h1><button onclick="document.title=1">Buy now</button>'); job=asyncio.create_task(no2())
+            tx,_,_=await call('do_together',{'jobs':[{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Pay page','seconds':15},{'op':'click','name':'Buy now'}]},{'job':'sums','actions':[{'op':'click','name':'7'}]}]}); await job; ok('apart: a job still asks before Buy now','declined' in tx and 'clicked 7' in tx,tx[:500])
             run[0]=False; h.save_settings(screens=None,screen=0)
     t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')
-async def guard(): await asyncio.wait_for(main(),420)
+async def guard(): await asyncio.wait_for(main(),540)
 try: asyncio.run(guard())
 except BaseException as e:
     bad+=1; x=e
@@ -167,5 +181,31 @@ try:  # speech
     out=[]; c=h.Chopper(lambda x: out.append(e.transcribe(x)),lambda o:0); a=np.concatenate([np.zeros(16000,'float32'),a,np.zeros(16000,'float32')])
     for i in range(0,len(a)-480,480): c.feed(a[i:i+480])
     ok('speech','jazz' in ' '.join(out).lower(),out)
+except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
+try:  # out loud: recorded speech, at talking speed, through the real pop-up with "While I talk" on
+    ps2=ps.replace('s.wav','s2.wav').replace('Open Spotify, and play some jazz. Then turn the volume down a little bit.','Open Notepad. Type a shopping list with milk and eggs. Then add bread to the list. After that, open the calculator. And work out twelve times nine.'); assert ps2!=ps
+    subprocess.run(['powershell','-NoProfile','-Command',ps2],check=True); w=wave.open('s2.wav'); a2=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype('float32')/32768
+    import threading; SENT.write_text(''); b=h.Bar(); b.alone=-999; b.live=True; E=b.ears; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]
+    def feed():
+        t=time.time(); T['start']=t
+        for i in range(10**6):
+            if not E.on: T['mic off']=round(time.time()-t,1); return
+            x=a2[i*480:i*480+480]
+            if len(x)<480: T.setdefault('talking ends',round(time.time()-t,1)); x=np.random.normal(0,.0005,480).astype('float32')
+            E.chop.feed(x); time.sleep(max(0,t+(i+1)*.03-time.time()))
+    def mic():
+        E.on=not E.on
+        if E.on: E.chop=h.Chopper(E.phrase,E.speaking); threading.Thread(target=feed,daemon=True).start()
+        else: E.chop.flush()
+        return E.on
+    def watch3():
+        L=SENT.read_text().splitlines()
+        while len(got)<len(L): got.append((round(time.time()-T['start'],1),L[len(got)]))
+        if time.time()-T['start']<45 and not ('mic off' in T and not b.pending and time.time()-T['start']>T['mic off']+6): b.root.after(50,watch3)
+        else: b.root.destroy()
+    E.toggle=mic; E.lost=lambda: False; b.summon(talk=False); b.root.after(800,lambda:(b.toggle_mic(),b.root.after(100,watch3))); b.root.mainloop(); words=' '.join(x[1] for x in got).lower(); T.pop('start'); print('  heard:',got,T)
+    ok('out loud: starts while you are still talking',got and got[0][0]<T['talking ends'] and 'notepad' in got[0][1].lower(),got[:1])
+    ok('out loud: nothing lost',all(x in words for x in ('notepad','milk','eggs','bread','calculator')) and ('nine' in words or '9' in words),words)
+    ok('out loud: the mic turns itself off',4<T.get('mic off',0)-T['talking ends']<12,T)
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)
