@@ -79,7 +79,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.10"
+VERSION = "2.11"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -138,6 +138,25 @@ POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month
                       r"\b(what|who)('s|’s| is| does| was) that\b|\b(here|that)\W*$", re.I)
 ASK = "Use the Hands tools: "  # starts every message, or Claude may pick its own computer control
 OWN = re.compile(r"^((Set up|Uninstall) )?Hands( [\d.]+)?$")  # titles of Hands' own windows, not the pop-up
+# The My apps page: each kind of thing, what it's called there, and what to use until you pick (first one found).
+APP_KINDS = {
+    "music": ("Music", ["Spotify", "Apple Music", "iTunes", "Amazon Music", "TIDAL", "Deezer", "Media Player",
+                        "YouTube Music (website)"]),
+    "notes": ("Notes", ["Notepad", "Sticky Notes", "OneNote", "Obsidian", "Notion", "Google Keep (website)"]),
+    "browser": ("Searching and websites", []),
+    "email": ("Email", ["Outlook", "Outlook (new)", "Outlook (classic)", "Thunderbird", "Mail", "Gmail (website)"]),
+    "messages": ("Messages", ["WhatsApp", "Discord", "Telegram", "Telegram Desktop", "Signal", "Microsoft Teams",
+                              "Messenger", "WhatsApp (website)"]),
+    "videos": ("Videos", ["YouTube (website)", "Netflix", "Netflix (website)", "VLC media player"]),
+    "writing": ("Writing documents", ["Word", "LibreOffice Writer", "Google Docs (website)"]),
+}
+SITES = {"YouTube Music (website)": "https://music.youtube.com", "Google Keep (website)": "https://keep.google.com",
+         "Gmail (website)": "https://mail.google.com", "WhatsApp (website)": "https://web.whatsapp.com",
+         "YouTube (website)": "https://www.youtube.com", "Netflix (website)": "https://www.netflix.com",
+         "Google Docs (website)": "https://docs.google.com"}
+KIND = re.compile(rf"^(?:my |the |default )*({'|'.join(APP_KINDS)}|web browser)(?: app| player)?$", re.I)
+BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "firefox.exe": "Firefox",
+            "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -164,6 +183,9 @@ the user's voice start with "Use the Hands tools:"; if one doesn't need the PC, 
 - Put as many steps as you can predict into one `do` call. Click by visible `name` when you \
 haven't seen the next screen yet; it waits for that name to appear. `do` returns what changed, \
 so you rarely need `look`.
+- When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
+"browser", "email", "messages", "videos" or "writing" (documents). If they do name an app, open that one. For \
+websites and searches use `url`, which opens in their browser.
 - For separate things that don't depend on each other, use `do_together`: each job gets its own \
 window and they run at the same time. Start each job with open or url, and pass the same `job` name to \
 later calls. If several agents use these tools, each needs its own job name. For one thing, leave `job` out.
@@ -576,6 +598,13 @@ class Hands:
         name = (a.get("name") or "").strip()
         if not name:
             raise Refused("Which app?")
+        kind = kind_of(name)
+        if kind:
+            name = my_app(kind, self.pc.app_list(), self.pc.browser) or name
+            if name in SITES:
+                self.pc.url(SITES[name])
+                return f"opened {name}, their app for {kind}"
+            return f"opened {self.pc.launch(name)}, their app for {kind}"
         return f"opened {self.pc.launch(name)}"
 
     def op_url(self, a):
@@ -1794,7 +1823,8 @@ class PC:
 
     def url(self, url):
         before, had = self.u.GetForegroundWindow(), set(self.all())
-        exe = self.browser() if self.s.apart or self.job else None
+        mine = browsers().get(my_apps().get("browser"))  # the one you picked, if you did
+        exe = (mine or self.browser()) if self.s.apart or self.job else None
         if exe:  # its own window, so it doesn't add a tab to yours
             subprocess.Popen([exe, "--new-window", url], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1807,8 +1837,14 @@ class PC:
             self.claim(new)
             (self.raise_quietly if self.s.apart else self.focus)(new)
             return
-        os.startfile(url)
+        if mine:
+            no_window([mine, url])
+        else:
+            os.startfile(url)
         new = self._await_window(before, 3, had)
+        if mine and not new:  # it may have opened a tab without coming forward
+            new = next((h for h in self.all() if browser_name(self.info(h).exe) == browser_name(mine)
+                        and self.workable(h)), None)
         if self.job:
             new = self.own_window(new, before)
             self.claim(new)
@@ -1827,8 +1863,7 @@ class PC:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command") as k:
                 exe = re.match(r'"([^"]+\.exe)"|(\S+\.exe)', winreg.QueryValueEx(k, "")[0], re.I)
             exe = exe and (exe[1] or exe[2])
-            known = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe")
-            return exe if exe and os.path.basename(exe).lower() in known and os.path.exists(exe) else None
+            return exe if exe and browser_name(exe) and os.path.exists(exe) else None
         except OSError:
             return None
 
@@ -1886,6 +1921,66 @@ def match_app(want, apps):
             return low[hits[0]]
     close = difflib.get_close_matches(want, low, 1, 0.7)
     return low[close[0]] if close else None
+
+
+def kind_of(name):
+    """"my music app" -> "music", or None if it isn't one of the kinds on the My apps page."""
+    m = KIND.match(name.strip())
+    return m and m[1].lower().removeprefix("web ")
+
+
+def my_apps():
+    """What you picked on the My apps page, as {kind: app}."""
+    picked = settings().get("apps")
+    return {k: v for k, v in picked.items() if k in APP_KINDS and v and isinstance(v, str)} \
+        if isinstance(picked, dict) else {}
+
+
+def my_app(kind, apps, browser=lambda: None):
+    """The app for this kind of thing: your pick, or else the best one that's installed."""
+    picked = my_apps().get(kind)
+    if picked:
+        return picked
+    if kind == "browser":
+        return browser_name(browser() or "msedge.exe")
+    low = {n.lower(): n for n in apps}
+    return next((low.get(n.lower(), n) for n in [kind, *APP_KINDS[kind][1]] if n.lower() in low or n in SITES), None)
+
+
+def my_apps_text():
+    """Your picks, for Claude. It opens by kind, so a pick changed later still works."""
+    picks = "; ".join(f"{k}: {clean(v, 60)}" for k, v in my_apps().items())
+    return f" Their picks when this started: {picks}." if picks else ""
+
+
+def browser_name(exe):
+    """What to call a browser, from its program, or None if it's not one Hands knows."""
+    path = exe.lower().replace("\\", "/")
+    name = path.rsplit("/", 1)[-1]
+    if name == "launcher.exe" and "opera" in path:
+        name = "opera.exe"
+    return "Opera GX" if name == "opera.exe" and "opera gx" in path else BROWSERS.get(name)
+
+
+def browsers():
+    """The browsers on this PC, as {name: program}."""
+    import winreg
+    found, root = {}, r"Software\Clients\StartMenuInternet"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, root) as k:
+                keys = [winreg.EnumKey(k, i) for i in range(winreg.QueryInfoKey(k)[0])]
+        except OSError:
+            continue
+        for key in keys:
+            try:
+                with winreg.OpenKey(hive, rf"{root}\{key}\shell\open\command") as k:
+                    exe = winreg.QueryValueEx(k, "")[0].strip().strip('"')
+            except OSError:
+                continue
+            if browser_name(exe) and os.path.exists(exe):
+                found.setdefault(browser_name(exe), exe)
+    return found
 
 
 def version_of(code):
@@ -3404,14 +3499,16 @@ def serve():
     from mcp.server.fastmcp import FastMCP, Image
     from pydantic import BaseModel, Field
     srv = Server()
-    mcp = FastMCP("hands", instructions=PROMPT, log_level="WARNING")
+    mcp = FastMCP("hands", instructions=PROMPT + my_apps_text(), log_level="WARNING")
     srv.begin()
     threading.Thread(target=refresh, daemon=True).start()
 
     class Action(BaseModel):
         op: Literal["open", "url", "click", "type", "key", "scroll", "wait"]
-        name: Optional[str] = Field(None, description="open: the app. click, type or wait: the "
-                                    "visible name of a thing on screen; waits for it to appear")
+        name: Optional[str] = Field(None, description="open: the app, or if they didn't say which: music, "
+                                    "notes, browser, email, messages, videos or writing (documents), which opens the one they "
+                                    f"picked.{my_apps_text()} click, type or wait: the visible name of a thing on "
+                                    "screen; waits for it to appear")
         id: Optional[int] = Field(None, description="click or type: number from the screen list")
         x: Optional[float] = Field(None, description="click: position from look")
         y: Optional[float] = None
@@ -3954,7 +4051,7 @@ class Pane:
 class App(Pane):
     """The Hands window: how it's doing, settings, help and uninstalling."""
     # (the names on the left, and each one's method below)
-    PAGES = ("Home", "Activity", "Settings", "Help", "Uninstall")
+    PAGES = ("Home", "Activity", "My apps", "Settings", "Help", "Uninstall")
 
     def __init__(self):
         self.ui, self.shown = queue.Queue(), ""
@@ -3978,7 +4075,7 @@ class App(Pane):
             b.bind("<Return>", lambda e, b=b: b.invoke())
             b.pack(fill="x")
             self.tabs[name], self.pages[name] = b, tk.Frame(body, bg=Bar.BG)
-            getattr(self, name.lower())(self.pages[name])
+            getattr(self, name.lower().replace(" ", "_"))(self.pages[name])
         tk.Label(side, text=f"Version {VERSION}", bg=Bar.CARD, fg=Bar.DIM, font=("Segoe UI", 9), anchor="w").pack(
             side="bottom", fill="x", padx=px(18), pady=px(14))
         self.open("Home")
@@ -3989,6 +4086,12 @@ class App(Pane):
 
     def begin(self):
         list_in_windows()
+        try:
+            found = {b: b for b in browsers()}, PC.browser()
+        except OSError as e:
+            log(f"browsers: {e}")
+            found = {}, None
+        self.ui.put(("apps", (start_apps(), *found)))
         self.ui.put(("newest", newest()))
 
     def open(self, name):
@@ -4026,6 +4129,104 @@ class App(Pane):
         self.list = self.tk.Frame(p, bg=Bar.BG)
         self.list.pack(fill="x")
         self.button(self.row(p, (16, 0)), "Stop everything", self.stop, hot=True)
+
+    def my_apps(self, p):
+        self.apps, self.browsers, self.usual, self.picks, self.picking = {}, {}, None, {}, None
+        self.words(p, "My apps", 16, bold=True, gap=(0, 4))
+        self.apps_note = self.words(p, "Pick what Claude opens when you don't say which app, like “play some jazz” "
+                                       "or “write a note”.", 10, Bar.DIM, gap=(0, 8))
+        self.kinds = self.tk.Frame(p, bg=Bar.BG)
+        self.kinds.pack(fill="x")
+        for kind, (title, _) in APP_KINDS.items():
+            row = self.row(self.kinds, (5, 5))
+            b = self.button(row, "", lambda k=kind: self.pick(k), side="right")
+            b.pack_configure(padx=0)
+            self.words(row, title, 11, gap=(5, 0))
+            self.picks[kind] = b
+        self.show_picks()
+        # Choosing one: type to narrow the list down, then click it or press Enter.
+        tk, px = self.tk, self.px
+        f = self.chooser = tk.Frame(p, bg=Bar.BG)
+        self.asking = self.words(f, "", 11, bold=True, gap=(4, 6))
+        self.typed = tk.StringVar()
+        self.typed.trace_add("write", lambda *_: self.narrow())
+        self.search = tk.Entry(f, textvariable=self.typed, bg=Bar.LIFT, fg=Bar.FG, insertbackground=Bar.FG, bd=0,
+                               relief="flat", font=("Segoe UI", 11))
+        self.search.pack(fill="x", ipady=px(6))
+        box = tk.Frame(f, bg=Bar.CARD)
+        box.pack(fill="x", pady=(px(8), 0))
+        self.options = tk.Listbox(box, height=11, bg=Bar.CARD, fg=Bar.FG, bd=0, highlightthickness=0,
+                                  font=("Segoe UI", 11), activestyle="none", exportselection=False, takefocus=0,
+                                  selectbackground=Bar.HOT, selectforeground=Bar.FG)
+        bar = tk.Scrollbar(box, command=self.options.yview)
+        self.options.config(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.options.pack(side="left", fill="both", expand=True, padx=px(8), pady=px(6))
+        self.options.bind("<ButtonRelease-1>", lambda e: self.picked())
+        self.search.bind("<Return>", lambda e: self.picked())
+        self.search.bind("<Escape>", lambda e: self.pick(None))
+        self.search.bind("<Down>", lambda e: self.step(1))
+        self.search.bind("<Up>", lambda e: self.step(-1))
+        self.button(self.row(f, (10, 0)), "Back", lambda: self.pick(None))
+
+    def show_picks(self):
+        mine = my_apps()
+        for kind, b in self.picks.items():
+            auto = my_app(kind, self.apps, lambda: self.usual) if self.apps and kind not in mine else None
+            b.config(text=mine.get(kind) or "Automatic" + (f": {auto}" if auto else ""),
+                     fg=Bar.FG if kind in mine else Bar.DIM)
+
+    def pick(self, kind):
+        """Show the list of apps for this kind of thing, or go back to all the kinds."""
+        self.picking = kind
+        (self.kinds if kind else self.chooser).pack_forget()
+        (self.chooser if kind else self.kinds).pack(fill="x")
+        if not kind:
+            self.show_picks()
+            self.picks["music"].focus_set()
+            return
+        self.asking.config(text=f"{APP_KINDS[kind][0]}: type a name, or pick one")
+        self.typed.set("")
+        self.search.focus_set()
+
+    def narrow(self):
+        """List what matches, with the likely ones for this kind first."""
+        kind, want = self.picking, self.typed.get().strip().lower()
+        if kind == "browser":
+            names = sorted(self.browsers)
+        else:
+            low = {n.lower(): n for n in self.apps}
+            likely = [low.get(n.lower(), n) for n in APP_KINDS[kind][1] if n.lower() in low or n in SITES]
+            names = likely + sorted((n for n in self.apps if n not in likely and "uninstall" not in n.lower()),
+                                    key=str.lower)
+        names = [n for n in names if want in n.lower()]
+        self.options.delete(0, "end")
+        for n in ([] if want else ["Automatic"]) + names:
+            self.options.insert("end", n)
+        if not self.options.size() or not (self.apps or self.browsers):
+            self.asking.config(text="Finding your apps..." if not self.apps else "Nothing called that is installed")
+        else:
+            self.asking.config(text=f"{APP_KINDS[kind][0]}: type a name, or pick one")
+        self.options.selection_set(0)
+
+    def step(self, by):
+        at = (self.options.curselection() or (0,))[0] + by
+        if 0 <= at < self.options.size():
+            self.options.selection_clear(0, "end")
+            self.options.selection_set(at)
+            self.options.see(at)
+        return "break"
+
+    def picked(self):
+        at = self.options.curselection()
+        if not at or not self.picking:
+            return
+        name, mine = self.options.get(at[0]), my_apps()
+        mine.pop(self.picking, None)
+        if name != "Automatic":
+            mine[self.picking] = name
+        save_settings(apps=mine)
+        self.pick(None)
 
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
@@ -4156,6 +4357,10 @@ class App(Pane):
         threading.Thread(target=work, daemon=True).start()
 
     def news(self, kind, data):
+        if kind == "apps":
+            self.apps, self.browsers, self.usual = data
+            self.narrow() if self.picking else self.show_picks()
+            return
         self.getter.config(state="normal")
         if kind == "say":
             self.fresh.config(text=data, fg=Bar.HOT)

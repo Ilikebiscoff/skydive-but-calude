@@ -63,6 +63,13 @@ async def main():
             ok('drawings are click-through',(pc.at(*i.centre) or h.Item('')).name=='7')
             tx,d,im=await call('look'); (R/'look.jpg').write_bytes(base64.b64decode(im[0].data)); ok('look',bool(im),f'{d:.2f}s')
             tx,_,_=await do({'op':'url','url':'https://example.com'},{'op':'wait','name':'Example Domain','seconds':15}); ok('browser','found Example Domain' in tx,tx[:200])
+            # My apps: each kind of thing opens what was picked, and websites use the picked browser
+            print('  browsers:',h.browsers(),'default:',pc.browser()); h.save_settings(apps={'notes':'Calculator'}); subprocess.run('taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
+            tx,_,_=await do({'op':'open','name':'my notes app'}); ok('my apps: opens the picked app','their app for notes' in tx and 'calc' in pc.info(pc.target().hwnd).exe,tx[:200])
+            for b_,x_ in h.browsers().items():
+                h.save_settings(apps={'browser':b_}); tx,d,_=await do({'op':'url','url':'https://example.com/?'+b_[:4]},{'op':'wait','name':'Example Domain','seconds':15}); f_=pc.info(pc.target().hwnd).exe; ok(f'my apps: websites open in {b_}',f_==Path(x_).name.lower() and 'found Example Domain' in tx,(f'{d:.1f}s',f_,tx[:300])); shot(f'browser_{b_[:4].strip()}.png')
+                subprocess.run(f'taskkill /f /im "{Path(x_).name}"',shell=True,capture_output=True); await asyncio.sleep(1)
+            h.save_settings(apps={}); subprocess.run('taskkill /f /im win32calc.exe',shell=True,capture_output=True)
             subprocess.Popen(['cmd.exe','/k','title Hands test'],creationflags=0x10); await asyncio.sleep(3); tx,_,_=await do({'op':'type','text':'dir'}); ok('terminal blocked','blocked' in tx,tx[:100])
             subprocess.run('taskkill /f /fi "WINDOWTITLE eq Hands test*"',shell=True,capture_output=True)
             hw=h.claude_window(pc); u.ShowWindow(hw,6); await asyncio.sleep(1); print('minimised ->',h.claude_window(pc))

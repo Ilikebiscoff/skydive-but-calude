@@ -29,6 +29,9 @@ is also where Hands looks for updates.
 thing. It also has a button to install the newest version, the settings, repair, a problem
 report to copy, and the uninstaller. Claude can't click or type in it.
 
+**My apps:** pick what Claude uses for music, notes, searching, email, messages, videos and writing. Then "play
+some jazz" opens your music app, and searches open in your browser. Name another app and it uses that instead.
+
 **Uninstall:** open Hands and choose Uninstall, or use Windows' list of installed apps. It asks first, then
 removes Hands, its settings, its logs and (if you leave that ticked) its 2.5 GB of downloads. You take the
 extension out in the Claude app yourself, and the window tells you how. You never need to uninstall to

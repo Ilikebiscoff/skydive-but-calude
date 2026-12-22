@@ -37,7 +37,7 @@ try:
     subprocess.Popen([h.find_uv('uvw'), 'run', '--script', str(disk), '--open']); old = wait(lambda: win('Hands'), 60) and win('Hands'); time.sleep(5); snap('app_update')
     if h.version_of(disk.read_text(encoding='utf-8')) == (2, 9):
         pc.focus(old); time.sleep(.5)
-        for x in ['tab'] * 8 + ['enter']: pc.key([], x); time.sleep(.15)
+        for x in ['tab'] * 9 + ['enter']: pc.key([], x); time.sleep(.15)
         ok('the update button installs it', wait(lambda: h.version_of(disk.read_text(encoding='utf-8')) == h.version_of(f'VERSION = "{h.VERSION}"'), 60))
         ok('and opens the new window', wait(lambda: win('Hands') and win('Hands') != old, 90)); time.sleep(5); snap('app_stale')
     else: ok('the update button installs it', False, 'the file was already new')
@@ -68,9 +68,13 @@ try:
         for x in k: pc.key([], x); time.sleep(.15)
     keys('tab', 'tab', 'enter'); time.sleep(.5); E = lambda t, s: dict(slot=s, text=t, busy=True, at=time.time(), n=1)
     h.post(h.CURSORS, {'music': E('Clicking Play', 1), 'shopping': E('Typing', 2)}); time.sleep(1); snap('app_activity')
-    keys('tab', 'tab', 'tab', 'tab', 'enter'); ok('activity: Stop next to one job stops that one', wait(lambda: json.loads(h.CONTROL.read_text())['data'] == {'stop': 'music'}, 3), h.CONTROL.read_text())
+    keys('tab', 'tab', 'tab', 'tab', 'tab', 'enter'); ok('activity: Stop next to one job stops that one', wait(lambda: json.loads(h.CONTROL.read_text())['data'] == {'stop': 'music'}, 3), h.CONTROL.read_text())
     h.post(h.CURSORS, {}); time.sleep(1); u.PostMessageW(app, 0x10, 0, 0); time.sleep(2); subprocess.Popen([str(h.HOME / 'Hands.exe')]); wait(lambda: win('Hands'), 30); time.sleep(3); app = win('Hands'); pc.focus(app); time.sleep(.5)
-    keys('tab', 'tab', 'tab', 'enter'); time.sleep(.5); keys('tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(2.5)
+    # My apps: pick a notes app by typing part of its name
+    keys('tab', 'tab', 'tab', 'enter'); time.sleep(6); snap('app_mine'); keys('tab', 'tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(1); snap('app_pick'); pc.type('notep'); time.sleep(.5); keys('enter'); time.sleep(1)
+    ok('my apps: a pick is saved', h.my_apps() == {'notes': 'Notepad'}, h.settings()); snap('app_picked')
+    u.PostMessageW(app, 0x10, 0, 0); time.sleep(2); subprocess.Popen([str(h.HOME / 'Hands.exe')]); wait(lambda: win('Hands'), 30); time.sleep(3); app = win('Hands'); pc.focus(app); time.sleep(.5)
+    keys('tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(.5); keys('tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(2.5)
     ok('settings are saved', h.settings().get('live') is True, h.settings()); snap('app_settings')
     # Windows' own list has a working uninstaller
     line = installed(); ok('in the list of installed apps', '--uninstall' in line, line)

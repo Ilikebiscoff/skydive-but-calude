@@ -30,6 +30,9 @@ class Fake:
     def wheel(s,*a): s.ev.append(('wheel',a[1]))
     def launch(s,n): s.ev.append(('open',n)); return n
     def url(s,u): s.ev.append(('url',u))
+    apps={}
+    def app_list(s): return s.apps
+    def browser(s): return None
     def visible(s): return {s.win.exe}
     def shot(s): return Image.new('RGB',(2560,1440)),-100,0
     def settle(s): pass
@@ -250,3 +253,14 @@ U=T/'feed.bat'; app=T/'app.py'; app.write_text('VERSION = "2.9"\n'); feed=lambda
 h.HOME=T; feed('2.10'); assert h.newest(U.as_uri())==(2,10) and h.update(app,url='') and '2.10' in app.read_text() and not h.update(app,url='')
 feed('2.11','broken('); assert h.newest(U.as_uri())==() and not h.update(app,U.as_uri()) and h.newest('file:///nowhere')==()
 print('update ok')
+# My apps: "open music" uses your pick, or else the best one that's installed
+assert [h.kind_of(x) for x in ('music','My music app','notes app','web browser','Browser','spotify','music maker','notepad')]==['music','music','notes','browser','browser',None,None,None]
+assert set(h.SITES)<={n for _,l in h.APP_KINDS.values() for n in l} | set(h.SITES) and all(n in h.SITES for _,l in h.APP_KINDS.values() for n in l if n.endswith('(website)'))
+H,p,s=new(); p.apps={'Deezer':'d','Spotify':'s','Notepad':'n'}; opened=lambda n: (p.ev.clear(),do(H,{'op':'open','name':n}),p.ev[-1])[2]
+h.save_settings(apps={}); assert opened('music')==('open','Spotify') and opened('videos')==('url','https://www.youtube.com') and opened('browser')==('open','Microsoft Edge') and h.my_apps_text()==''
+h.save_settings(apps={'music':'Deezer','email':'Gmail (website)','browser':'Firefox','nonsense':'x','notes':5}); assert h.my_apps()=={'music':'Deezer','email':'Gmail (website)','browser':'Firefox'}
+assert opened('my music app')==('open','Deezer') and opened('email')==('url','https://mail.google.com') and opened('browser')==('open','Firefox') and opened('spotify')==('open','spotify') and opened('notes')==('open','Notepad')
+assert 'music: Deezer' in h.my_apps_text(); p.apps={'Music':'m'}; h.save_settings(apps='broken'); assert h.my_apps()=={} and opened('music')==('open','Music') and opened('writing')==('url','https://docs.google.com')
+h.save_settings(apps={}); p.apps={}; assert opened('messages')==('url','https://web.whatsapp.com')
+assert [h.browser_name(x) for x in (r'C:\A\chrome.exe',r'C:\Opera GX\Launcher.exe',r'C:\Opera\opera.exe',r'C:\Games\launcher.exe','x.exe')]==['Google Chrome','Opera GX','Opera',None,None]
+print('my apps ok')

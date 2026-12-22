@@ -57,6 +57,9 @@ own extension files alone, because the app keeps a list of them, and leaves uv, 
 **Updating from the window:** `App.get_update()` installs the newest version and reopens itself. Claude keeps the
 server it started with, so the window compares `Named("Server <version>")` and offers `restart_claude()`.
 
+**My apps:** `APP_KINDS` lists the kinds, and `settings()["apps"]` holds the picks. Claude opens by kind ("music") and
+`op_open` looks the pick up each time, so changes work without restarting Claude. `url` uses the picked browser.
+
 **Speed:** `patience()` sets how long a pause counts as finished. `tests/speed.py` times this version next to
 the published one, in `results/speed.txt`. Most of the rest is Claude thinking, so save round trips.
 
