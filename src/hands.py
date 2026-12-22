@@ -247,8 +247,8 @@ thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
 - Games are only pictures. Hands reads the words in them where it can, so click and `wait` by `name` as usual, and \
-put several steps in one call. A letter may be misread. For anything without words, use `x` and `y` from the picture \
-that comes back with each result; you only need `look` for a bigger one. A launcher starts the game in a new window \
+put several steps in one call. A letter may be misread. For anything else, use `x` and `y` from the picture \
+that comes back with each result, and put what you see there in `label`; you only need `look` for a bigger one. A launcher starts the game in a new window \
 and its job moves there by itself, so `wait` for the name of the first button you need, with 45 `seconds`, twice if it's slow. \
 Games pause when another window comes forward, so do the last step in the game after the other jobs are done.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
@@ -964,14 +964,19 @@ class Hands:
             reads = self.readings(x, y, win) if self.drawn else []
             says = next(iter(reads), None)
         drawn = self.drawn and self.hwnd == win.hwnd
+        label = clean(a.get("label") or "")
+        if it is None and drawn and not label:  # words can be missed, so never click on one without knowing what it's for
+            raise Refused("Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.")
         there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
         # What a picture says is only for the question. The log and the reply go by what Claude called it.
-        called = (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
+        called = label or (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
         why = [i.name for i in [*there, *reads] if self.risky(i.name, win, i.kind)]
         names = list(dict.fromkeys(why + names)) if reads else names
         if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
             why = why or self.risky(a["name"], win, "Words")
+        if label and self.risky(label, win, "Words"):
+            why, names = True, list(dict.fromkeys([label, *names]))
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
 
@@ -1010,7 +1015,7 @@ class Hands:
 
     def op_type(self, a):
         text = a.get("text") or ""
-        where = {k: a[k] for k in ("id", "name", "x", "y") if a.get(k) is not None}
+        where = {k: a[k] for k in ("id", "name", "x", "y", "label") if a.get(k) is not None}
         if where:
             where["real"] = a.get("real")
             self.op_click(where)
@@ -5493,6 +5498,8 @@ def serve():
         id: Optional[int] = Field(None, description="click or type: number from the screen list")
         x: Optional[float] = Field(None, description="click: position in the last picture you were given")
         y: Optional[float] = None
+        label: Optional[str] = Field(None, description="click by x and y: what you can see there, word for word, like "
+                                     "\"Delete\" or \"red X\"")
         text: Optional[str] = Field(None, description="type: what to type")
         clear: Optional[bool] = Field(None, description="type: replace what's there")
         enter: Optional[bool] = Field(None, description="type: press Enter after")
@@ -6223,21 +6230,21 @@ class App(Pane):
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
         now = settings()
-        self.choice(p, "Talking", "“Hands open” means only\nwhile this window is open.", "talk",
+        self.choice(p, "Talking", "“Hands open”: while this window is.", "talk",
                     [("Off", "off"), ("Hands open", "app"), ("Any time", "always")], talking())
-        self.choice(p, "While I talk", "Claude starts on each sentence while you're still talking.", "live",
+        self.choice(p, "While I talk", "Sends each sentence as you say it.", "live",
                     [("Off", False), ("On", True)], bool(now.get("live")))
         self.choice(p, "Send after a pause of", "How long you go quiet before it sends.", "send_after",
                     [("Short", 0.8), ("Normal", 1.3), ("Long", 2.5)], now.get("send_after", 1.3))
-        self.choice(p, "Claude's screen", "Give Claude its own monitor and keep the rest, and the mouse.", "screen",
+        self.choice(p, "Claude's screen", "Give Claude its own monitor.", "screen",
                     [("All", 0)] + [(str(i), i) for i in range(1, min(len(screens()), 6) + 1)], saved_screen())
-        self.choice(p, "Claude's cursors", "Show where each agent is and what it's doing.", "cursors",
+        self.choice(p, "Claude's cursors", "Show what each agent is doing.", "cursors",
                     [("Off", False), ("On", True)], now.get("cursors", True))
         self.choice(p, "Pointing", "Say “this” about what your mouse is on.", "pointing",
                     [("Off", False), ("On", True)], points())
         self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
-        self.choice(p, "Instant commands", "Hands does simple things itself, like “open Spotify”.", "instant",
+        self.choice(p, "Instant commands", "Quick things, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
         self.choice(p, "Speech", "Better speech is a 1.6 GB download,\nand needs an NVIDIA card.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
