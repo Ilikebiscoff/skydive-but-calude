@@ -65,7 +65,8 @@ page also shows a newer download's list, read by `changes_in()` without running 
 release from the live download, on the `scan` branch: after publishing, move `OLD` and `OLD_PAGES` in `scan.yml` up.
 
 **Speed:** `patience()` sets how long a pause counts as finished. `tests/speed.py` times this version next to
-the published one, in `results/speed.txt`. Most of the rest is Claude thinking, so save round trips.
+the published one, in `results/speed.txt`. `Hands.quick()` re-checks one listed thing (`PC.again`) instead of
+re-reading the window, and falls back to a full read if in any doubt. `tests/see.py` times ways of seeing. Most of the rest is Claude thinking, so save round trips.
 
 **Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
 `_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds

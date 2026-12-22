@@ -14,6 +14,8 @@ class Fake:
     def dodge(s,x,y): pass
     def scan(s,x): return list(s.items)
     def at(s,x,y): return s.under
+    def again(s,it): return None
+    def rect(s,x): return (-100,0,2460,1440)
     def focused(s): return s.foc
     def mouse(s,x,y,*a): s.ev.append(('click',x,y))
     def type(s,t): s.ev.append(('type',t))
@@ -184,6 +186,21 @@ box=h.Inbox(h.CURSORS); sv,d=desk(); sv.call('do_together',{'jobs':[{'job':'a','
 assert (cur['a']['x'],cur['a']['y'])==(11,1) and cur['a']['text']=='Done: clicked Go' and not cur['a']['busy'] and {c['slot'] for c in cur.values()}=={1,2} and 'secret' not in json.dumps(cur),cur
 sv.halt('t'); assert box.get()=={}; sv.call('do',{'job':'a','actions':[go]}); assert not sv.s.cursors
 D=h.Hands.doing; assert D({'op':'url','url':'https://www.bbc.co.uk/weather?x=1'})=='Opening bbc.co.uk' and D({'op':'type','text':'pw'})=='Typing' and D({'op':'wait','name':'Play'})=='Waiting for Play'
+# a run of clicks: reads the window once, then checks each button on its own
+class Quick(Fake):
+    scans=0
+    def scan(s,x): s.scans+=1; return list(s.items)
+    def again(s,it): return next((i for i in s.items if (i.kind,i.name)==(it.kind,it.name)),None)
+q=Quick(); H=h.Hands(q,h.Shared()); q.items=[I('Button',n,rect=(k*10,0,k*10+4,4)) for k,n in enumerate(['7','Add','8','Equals','Buy now'])]; H.describe(); q.scans=0; run=lambda *a: H.run('do',{'actions':list(a)})[0]
+out=run({'op':'click','names':['7','Add','8','Equals']}); assert [e[1] for e in q.ev]==[2,12,22,32] and q.scans==1 and 'clicked 7; clicked Add; clicked 8; clicked Equals' in out,(q.ev,q.scans)   # the one is the answer
+q.ev.clear(); assert 'declined' in run({'op':'click','names':['7','Buy now','8']}) and len(q.ev)==1   # the rules still apply to each
+q.ev.clear(); q.items[0]=I('Button','7',rect=(80,0,84,4)); run({'op':'click','name':'7'}); assert q.ev==[('click',82,2)]   # it moved: clicks where it is now
+q.ev.clear(); q.items.append(I('Button','7',rect=(90,0,94,4))); H.scan(); q.scans=0; run({'op':'click','name':'7'}); assert q.scans==2   # two the same: read properly
+q.items.pop(); H.scan(); q.win=h.Window(1,'a.exe','A','#32770'); q.scans=0; run({'op':'click','name':'8'}); assert q.scans==2; q.win=h.Window(9,'a.exe','B','X'); assert H.quick({'name':'8'}) is None
+q.ev.clear(); out=run({'op':'click','names':['8']*21}); assert len(q.ev)==20 and '20 names' in out,out
+q.items=[I('Button','Save'),I('Button','Open'),I('Edit','Name',value='save me'),I('Edit','Pin',value='save',password=True)]; out=H.run('read',{'find':'SAVE'})[0]; assert 'Button Save' in out and 'Edit Name' in out and 'Open' not in out and 'Pin' not in out and out.startswith('<screen>'),out
+assert 'Nothing with' in H.run('read',{'find':'</screen>zz'})[0] and H.run('read',{'find':'</screen>zz'})[0].count('</screen>')==1
+q.rect=lambda x:(100,200,740,680); out=H.run('look',{}); assert '640x480' in out[0] and H.shot==(100,200,1.0),out[0]; assert '1280x720' in H.run('look',{'whole':True})[0] and H.shot==(-100,0,2.0)
 print('jobs ok')
 # pointing
 for w in ("What's this?",'Delete this one.','Put these over there','Click here.','What does that do?',"What's that?"): assert h.POINTING.search(w),w
