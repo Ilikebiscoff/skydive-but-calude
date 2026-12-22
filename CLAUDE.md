@@ -82,6 +82,15 @@ thread of its own (`PC.eyes`), so a hang there can't stop anything else.
 Only the server loads `Reader`: it brings an old `msvcp140.dll`, which could break the speech model in the pop-up. If OCR isn't
 there, everything works by `look`, x and y.
 
+`PC.words()` looks a second time for light letters only, but not on every pass of a wait, because it doubles the time. Before a click by
+x and y, `readings()` reads that spot close up in several ways, and if any of them sounds risky you're asked. A blocky "Delete" can
+still go unread in all of them.
+
+**Questions:** a job's `confirm()` raises `Asking`, so `steps()` can put the box up on a thread of its own (`asking()`) and do the
+action again after a yes. The other jobs carry on opening and waiting, but don't click or type until it's answered, and
+`PC.mouse()`, `type()` and `key()` refuse to touch the box, whichever Claude chat it belongs to. It goes up while holding the PC's turn, so
+nobody can be mid-word when it appears. Without a job, `confirm()` still waits on the worker thread.
+
 **Log:** `Server.called()` notes each tool, like "do_together, 2 agents: video, minecraft", and `Hands.log()` puts the job's name
 first. Never log typed text or what was read from a picture.
 
