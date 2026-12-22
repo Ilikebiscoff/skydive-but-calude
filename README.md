@@ -9,7 +9,7 @@ through Hands, using the app's own sign-in, with no API key.
 **Install:** sign in to the Claude desktop app, then download `Hands.exe` and open it. A setup window
 shows its progress (about 2.5 GB the first time), then Claude asks to install the Hands extension.
 Windows may warn about the app because it isn't signed. After that, `Hands.exe` or the Start menu
-opens the pop-up.
+opens the Hands window.
 
 `Hands.exe` is a small launcher built from `src` by `build.py`. `Hands.bat` does the same job without the app, and
 is also where Hands looks for updates.
@@ -22,6 +22,14 @@ is also where Hands looks for updates.
 | Esc twice, or Stop | Stop what Claude is doing |
 | Move the mouse | Take over; Claude waits |
 | Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
+
+**The Hands window** shows whether Claude is connected, and has the settings, updates, repair, a problem
+report to copy, and the uninstaller. Claude can't click or type in it.
+
+**Uninstall:** open Hands and choose Uninstall, or use Windows' list of installed apps. It asks first, then
+removes Hands, its settings, its logs and (if you leave that ticked) its 2.5 GB of downloads. You take the
+extension out in the Claude app yourself, and the window tells you how. You never need to uninstall to
+update.
 
 **While I talk:** with this on, the mic stays on and each finished sentence goes to Claude straight
 away. If Claude is still busy, your next words wait until it's free. The mic turns off after 6 seconds

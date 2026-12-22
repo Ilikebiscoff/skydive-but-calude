@@ -4,7 +4,7 @@ permissions: {contents: write}
 jobs:
   run:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Hands.exe, like a double-click
@@ -29,7 +29,7 @@ jobs:
           taskkill /f /fi "WINDOWTITLE eq Set up Hands*" | Out-Null
           Start-Sleep 50
           Start-Process "$d\Hands (1).exe"; Start-Sleep 20; python snap.py results\app.png
-          python -c "import ctypes;u=ctypes.windll.user32;print('second run opens the pop-up:',bool(u.IsWindowVisible(u.FindWindowW('TkTopLevel','Hands voice bar'))))" *>> results\connect.txt
+          python -c "import ctypes;u=ctypes.windll.user32;print('second run opens the app window:',bool(u.IsWindowVisible(u.FindWindowW('TkTopLevel','Hands'))))" *>> results\connect.txt
           Copy-Item "$x\setup.log" results\setup.txt; dir $x | Out-String | Set-Content results\files.txt
           Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Hands.lnk" | Add-Content results\files.txt
           Get-Process python*,uv* -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -56,6 +56,14 @@ jobs:
           Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force
           winget install --id Anthropic.Claude -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity *> results\real_install.txt
           .venv\Scripts\python tests\real_claude.py *> results\real_claude.txt
+      - name: the app window, then a real uninstall
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"; $env:PYTHONUTF8 = "1"
+          Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force
+          .venv\Scripts\python tests\app.py *> results\app.txt
       - name: save
         shell: bash
         run: |

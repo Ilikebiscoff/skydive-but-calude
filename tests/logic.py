@@ -200,3 +200,27 @@ sv.s.points[h.FIRST_POINT]['name']='Delete'; assert 'declined' in c() and ('clic
 sv.s.points[h.FIRST_POINT]['hwnd']=99; assert 'has closed' in c()
 h.post(h.POINT,{'things':[thing()],'picture':None,'at':time.time()-900}); assert "weren't pointing" in sv.call('pointed_at',{})[0]
 print('pointing ok')
+# Hands' own windows, settings changed in the app window, and uninstalling
+hd=h.Hands(Fake(),h.Shared())
+def blocked(*a):
+    try: hd.guard(*a); return False
+    except h.Refused: return True
+assert all(blocked('python.exe',t) for t in ('Hands','Uninstall Hands','Set up Hands 2.9')) and blocked('hands') and not blocked('python.exe','My game') and not blocked('chrome.exe','Hands')
+assert hd.risky('Uninstall',h.Window(1)) and hd.risky('Install',h.Window(1)) and not hd.risky('Installed',h.Window(1))
+b=bar(); b.crowd={}; b.show_cursors=True; b.live=b.ears.live=False; b.show_live=lambda: None; pause=h.SEND_AFTER
+h.save_settings(live=True,cursors=False,send_after=2.5); b.catch_up(); assert b.live and b.ears.live and not b.show_cursors and h.SEND_AFTER==2.5
+h.CONFIG.unlink(); b.catch_up(); assert b.live                                                       # an unreadable file changes nothing
+h.SEND_AFTER=pause
+import tempfile,types,pathlib
+T=pathlib.Path(tempfile.mkdtemp()); keep=(h.HOME,h.close_hands,h.big_downloads,h.claude_configs,h.find_uv); had=dict(os.environ)
+os.environ['APPDATA']=str(T/'roam'); h.HOME=T/'.hands'; h.HOME.mkdir(); (h.HOME/'hands.py').write_text('x'); (h.HOME/'sub').mkdir(); (T/'other').mkdir(); env=T/'environments-v2'/'hands-1a2b'; env.mkdir(parents=True)
+link=T/'roam/Microsoft/Windows/Start Menu/Programs/Hands.lnk'; link.parent.mkdir(parents=True); link.write_text('x')
+cfg=T/'roam/Claude/claude_desktop_config.json'; ext=cfg.parent/'Claude Extensions/a.hands'; ext.mkdir(parents=True); cfg.write_text('{"mcpServers":{"hands":{"command":"x"},"other":{}},"keep":1}'); h.claude_configs=lambda:[cfg]
+(ext/'manifest.json').write_text('{"name":"other"}'); assert not h.in_claude(); (ext/'manifest.json').write_text('{"name":"hands"}'); assert h.in_claude()
+order=[]; h.close_hands=lambda: order.append(h.HOME.exists()); h.big_downloads=lambda uv:[env]; h.find_uv=lambda *a: 'true'; gone=[]; real=sys.modules.get('winreg'); sys.modules['winreg']=types.SimpleNamespace(HKEY_CURRENT_USER=0,DeleteKey=lambda k,n: gone.append(n))
+assert h.uninstall(False)==[] and order==[True] and env.exists() and not h.HOME.exists() and not link.exists() and (T/'other').exists() and gone==[h.INSTALLED]
+assert json.loads(cfg.read_text())=={'mcpServers':{'other':{}},'keep':1} and ext.exists()               # only our entry goes, and Claude's own files stay
+h.HOME.mkdir(); run=h.subprocess.run; h.subprocess.run=lambda *a,**k: None; assert h.uninstall(True)==[] and not env.exists() and not h.HOME.exists()
+h.HOME.mkdir(); gone.clear(); rm=h.remove_folder; h.remove_folder=lambda p: False; assert h.uninstall(False)==[str(h.HOME)] and not gone   # says so, and stays in Windows' list
+h.remove_folder,h.subprocess.run=rm,run; h.HOME,h.close_hands,h.big_downloads,h.claude_configs,h.find_uv=keep; os.environ.clear(); os.environ.update(had); sys.modules.pop('winreg') if real is None else sys.modules.update(winreg=real)
+print('app ok')

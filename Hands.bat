@@ -75,28 +75,31 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.8"
+VERSION = "2.9"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
 # ---------- settings ----------
-# To change these, put them in settings.json in the .hands folder, for example {"send_after": 2}.
+# To change these, use the app window, or settings.json in the .hands folder: {"send_after": 2}.
 HOME = Path.home() / ".hands"
 CONFIG = HOME / "settings.json"
 
 
 def settings():
-    try:
-        data = json.loads(CONFIG.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    for attempt in range(5):
+        try:
+            data = json.loads(CONFIG.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except PermissionError:  # another part of Hands is saving it this instant
+            time.sleep(0.02)
+        except (OSError, ValueError):
+            break
+    return {}
 
 
 WHISPER = settings().get("speech_model", "small.en")  # runs on this PC, so listening is free
 SEND_AFTER = settings().get("send_after", 1.3)        # seconds of quiet before your words are sent
 LIVE_QUIET = settings().get("live_quiet", 6)          # "While I talk": seconds of quiet before the mic goes off
-MOUSE = settings().get("mouse", "fast")               # "slow" glides, so you can follow along
 MAX_JOBS = 5                 # things Claude can do at the same time, each in its own window
 STEP_LIMIT = 100             # actions per request before it asks to carry on
 SHOT_WIDTH = 1280
@@ -111,7 +114,7 @@ NO_LOOK = {"1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"}
 RISKY = re.compile(
     r"(?<!don't )(?<!don’t )(?<!do not )"
     r"\b(delete|erase|empty recycle bin|buy|pay|purchase|place order|order now|"
-    r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|install)\b", re.I)
+    r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|(un)?install)\b", re.I)
 GENERIC = re.compile(r"^\W*(yes|ok|okay|continue|confirm|next)\W*$", re.I)
 COMMANDS = re.compile(r"\b(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|wt)\b|"
                       r"\.(exe|bat|cmd|ps1|vbs|msi|lnk)\b", re.I)
@@ -130,6 +133,7 @@ POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month
                       r"\b(right|over|in|from|to|up|down|it) (here|there)\b|\bthat (one|button|thing)\b|"
                       r"\b(what|who)('s|’s| is| does| was) that\b|\b(here|that)\W*$", re.I)
 ASK = "Use the Hands tools: "  # starts every message, or Claude may pick its own computer control
+OWN = re.compile(r"^((Set up|Uninstall) )?Hands( [\d.]+)?$")  # titles of Hands' own windows, not the pop-up
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -144,6 +148,10 @@ SETUP_LOG = HOME / "setup.log"
 READY = HOME / "ready"           # setup has finished, so Hands.exe can go straight to the pop-up
 EXTENSION = HOME / "Hands.mcpb"
 BAR_TITLE = "Hands voice bar"
+APP_TITLE = "Hands"
+APP_OPEN = HOME / "app.json"     # opened a second time -> the app window: come to the front
+INSTALLED = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Hands"  # Windows' list of apps
+PLAIN = ("run", "--no-project", "--managed-python", "--python", "3.12", "python")
 
 PROMPT = """These tools (Hands) control the user's Windows PC. Use them for anything on the PC, not \
 Claude's own computer use, which is slower and lacks the user's Stop button and checks. Messages from \
@@ -458,6 +466,9 @@ class Hands:
         self.check_stop()
 
     def guard(self, exe, title=""):
+        # Claude can't see the names of the buttons in Hands' own windows, and one of them uninstalls it.
+        if exe == "hands" or exe in ("python.exe", "pythonw.exe") and OWN.match(title):
+            raise Refused("Controlling Hands' own window is blocked. The user has to do that.")
         if exe in NO_TOUCH or exe in NO_LOOK:
             raise Refused(f"Controlling {exe} is blocked.")
         if exe == "applicationframehost.exe" and title.strip().lower() == "settings":
@@ -1330,6 +1341,10 @@ class PC:
             it = self.item(el, cached=False)
             pid = el.CurrentProcessId
             it.exe = "self" if pid in self.ours() else self.exe(pid)
+            if it.exe in ("python.exe", "pythonw.exe") and any(
+                    self.pid(h) == pid and (i := self.info(h)).cls == "TkTopLevel" and OWN.match(i.title)
+                    for h in self.all()):
+                it.exe = "hands"
             return it
         except Exception:
             return None
@@ -1499,7 +1514,7 @@ class PC:
 
     def click(self, it, x, y, button, double, hwnd, real, check):
         if not self.s.apart:
-            return self.mouse(x, y, button, double, MOUSE == "slow", check)
+            return self.mouse(x, y, button, double, settings().get("mouse") == "slow", check)
         under = None
         el, kind = (it.el, it.kind) if it else (None, "")
         if el is None:  # clicked by position: find out what's there
@@ -2245,6 +2260,8 @@ class Bar:
         self.crew = tk.Frame(r, bg=self.BG)  # under the strip: a line for each job
 
         self.menu = tk.Menu(r, tearoff=0)
+        self.menu.add_command(label="Settings and help", command=lambda: no_window(
+            [sys.executable, str(Path(__file__).resolve()), "--open"]))
         self.menu.add_command(label="Show or hide Claude's cursors", command=self.switch_cursors)
         self.menu.add_command(label="Hide", command=self.dismiss)
         self.menu.add_command(label="Quit Hands", command=self.quit)
@@ -2433,6 +2450,21 @@ class Bar:
         save_settings(cursors=self.show_cursors)
         for name, c in self.crowd.items():
             self.point(name, c)
+
+    def catch_up(self):
+        """Settings changed in the app window work straight away."""
+        global SEND_AFTER
+        now = settings()
+        if not now:
+            return
+        if bool(now.get("live")) != self.live:
+            self.live = self.ears.live = not self.live
+            self.show_live()
+        if bool(now.get("cursors", True)) != bool(self.show_cursors):
+            self.show_cursors = not self.show_cursors
+            for name, c in self.crowd.items():
+                self.point(name, c)
+        SEND_AFTER = now.get("send_after", 1.3)
 
     def lines(self):
         return [n for n in self.crowd if n != "Claude"]
@@ -2810,7 +2842,11 @@ class Bar:
         status = self.status_in.get()
         if status and self.mode != "panel":
             self.tell(status, 9)
-        if self.open_in.get():
+        opened = self.open_in.get()
+        if opened == "talk" and self.ears.model:
+            if not self.ears.on:
+                self.summon()
+        elif opened:
             self.summon(talk=False)
         if self.hide_at and not self.ears.on and time.time() > self.hide_at:
             self.hide()
@@ -2886,6 +2922,7 @@ class Bar:
                 self.toggle_mic()
                 self.tell("The microphone was disconnected.")
             self.pick_screen(saved_screen(), quiet=True)
+            self.catch_up()
             self.ticks = getattr(self, "ticks", 0) + 1
             idle = not self.mode and not self.ears.on and (not self.sending or self.sending.done())
             if self.ticks % 10 == 0 and idle:
@@ -3368,9 +3405,9 @@ def serve():
 
     @mcp.tool(structured_output=False)
     async def do(actions: list[Action], job: JobName = None):
-        """Hands: control the user's Windows PC. Use this, not built-in computer use. Do one or more things in order, then get back what
-        changed on screen. Put every step you can predict into one call, for example open an
-        app, click by name, type, press a key. Stops at the first problem."""
+        """Hands: control the user's Windows PC. Use this, not built-in computer use. Do one or more
+        things in order, then get back what changed on screen. Put every step you can predict into
+        one call, for example open an app, click by name, type, press a key. Stops at the first problem."""
         return await run("do", {"actions": [a.model_dump(exclude_none=True) for a in actions], "job": job})
 
     @mcp.tool(structured_output=False)
@@ -3413,6 +3450,7 @@ def serve():
 def refresh():
     """Get a newer version ready in the background, for the next time Claude starts."""
     uv = os.environ.get("UV") or shutil.which("uv")
+    list_in_windows()
     if update() and uv:  # fetch anything new it needs now, so that start isn't slow
         no_window([uv, "run", "--script", str(Path(__file__).resolve()), "--prepare"])
 
@@ -3630,6 +3668,7 @@ class Setup:
         self.put("step", 3)
         forget_old()
         shortcut(self.uv)
+        list_in_windows()
         extension(self.uv)
         self.connect()
         server = Named("Server")
@@ -3660,6 +3699,457 @@ class Setup:
                 f'explorer.exe /select,"{EXTENSION}"')))
 
 
+# =====================================================================
+# The app window, and uninstalling
+# =====================================================================
+def find_uv(name="uv"):
+    """uv runs Hands. Started from Windows' own settings, it may not be on the PATH."""
+    ext = ".exe" if sys.platform == "win32" else ""
+    near = [Path(os.environ["UV"]).with_name(name + ext)] if os.environ.get("UV") else []
+    near.append(Path.home() / ".local/bin" / (name + ext))
+    return next((str(p) for p in near if p.exists()), None) or shutil.which(name)
+
+
+def run_plain(*args):
+    """Start setup or the uninstaller. They use plain Python, so they don't depend on the downloads."""
+    subprocess.Popen([find_uv("uvw") or "uvw", *PLAIN, str(Path(__file__).resolve()), *args],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd=str(Path.home()), creationflags=0x08000000 if sys.platform == "win32" else 0)
+
+
+def list_in_windows():
+    """Put Hands in Windows' list of installed apps, with a working Uninstall button."""
+    uvw = find_uv("uvw")
+    if sys.platform != "win32" or not uvw:
+        return
+    import winreg
+    app = Path(__file__).resolve()
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, INSTALLED) as k:
+            for name, value in (("DisplayName", "Hands"), ("DisplayVersion", VERSION), ("Publisher", "Ilikebiscoff"),
+                                ("DisplayIcon", str(HOME / "hands.ico")), ("InstallLocation", str(HOME)),
+                                ("UninstallString", subprocess.list2cmdline([uvw, *PLAIN, str(app), "--uninstall"]))):
+                winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
+            for name in ("NoModify", "NoRepair"):
+                winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 1)
+    except OSError as e:
+        log(f"list in Windows: {e}")
+
+
+def in_claude():
+    """Is the Hands extension still in the Claude app? Only Claude itself should take it out."""
+    for config in claude_configs():
+        for m in config.parent.glob("Claude Extensions/*/manifest.json"):
+            try:
+                if json.loads(m.read_text(encoding="utf-8-sig")).get("name") == "hands":
+                    return True
+            except (OSError, ValueError, AttributeError):
+                pass
+    return False
+
+
+def close_hands():
+    """End every running part of Hands, except the uninstaller."""
+    code = ("$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object { "
+            "$_.Name -match '^(uv|uvw|python|pythonw)\\.exe$' -and $_.CommandLine -and "
+            "$_.CommandLine.IndexOf($env:H_APP, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "
+            "$_.CommandLine -notmatch '--uninstall' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    subprocess.run(["powershell", "-NoProfile", "-Command", code], env={**env, "H_APP": str(HOME / "hands.py")},
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60, creationflags=0x08000000)
+
+
+def big_downloads(uv):
+    """The folders holding what Hands downloaded: its own Python setup and the speech model."""
+    found = []
+    try:
+        out = subprocess.run([uv, "python", "find", "--script", str(HOME / "hands.py")], text=True, timeout=60,
+                             capture_output=True, stdin=subprocess.DEVNULL, cwd=str(Path.home()),
+                             creationflags=0x08000000 if sys.platform == "win32" else 0).stdout.strip()
+        env = Path(out).parent.parent
+        if out and env.name.startswith("hands-") and env.parent.name.startswith("environments"):
+            found.append(env)  # (uv keeps one for each script, so nothing else uses it)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    hub = Path(os.environ.get("HF_HUB_CACHE") or
+               Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub")
+    for size in {str(WHISPER), "base.en"}:
+        if re.fullmatch(r"[\w.-]+", size):
+            found.append(hub / f"models--Systran--faster-whisper-{size}")
+    return [p for p in found if p.is_dir()]
+
+
+def remove_folder(path):
+    """Delete a folder. Something may hold a file open for a moment, so keep trying for a bit."""
+    for _ in range(20):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def uninstall(downloads, say=lambda text: None):
+    """Take Hands off this PC. Returns what couldn't be removed. (Don't log(): it would bring
+    the folder back.)"""
+    uv, left = find_uv(), []
+    say("Closing Hands...")
+    big = big_downloads(uv) if downloads and uv else []
+    close_hands()
+    say("Removing Hands...")
+    forget_old()
+    link = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Hands.lnk"
+    try:
+        link.unlink(missing_ok=True)
+    except OSError:
+        left.append(str(link))
+    if not remove_folder(HOME):
+        close_hands()  # Claude may have started it again
+        if not remove_folder(HOME):
+            left.append(str(HOME))
+    if big:
+        say("Removing the downloads. This can take a minute...")
+        left += [str(p) for p in big if not remove_folder(p)]
+        try:  # uv's spare copies of the biggest parts. It fetches them again if anything needs them
+            subprocess.run([uv, "cache", "clean", "nvidia-cublas-cu12", "nvidia-cudnn-cu12", "faster-whisper",
+                            "ctranslate2", "onnxruntime"], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=180, cwd=str(Path.home()), creationflags=0x08000000)
+        except (OSError, subprocess.SubprocessError):
+            left.append("some of uv's saved downloads")
+    if not left:  # otherwise keep it in Windows' list, so you can try again
+        import winreg
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, INSTALLED)
+        except OSError:
+            pass
+    return left
+
+
+class Pane:
+    """The look the app window and the uninstaller share."""
+
+    def window(self, title, w, h):
+        import tkinter as tk
+        self.tk = tk
+        r = self.root = tk.Tk()
+        r.title(title)
+        r.configure(bg=Bar.BG)
+        for kind in ("Button", "Checkbutton"):  # an outline only where the keyboard is
+            r.option_add(f"*{kind}.highlightBackground", Bar.BG)
+            r.option_add(f"*{kind}.highlightColor", Bar.DIM)
+        try:
+            r.iconbitmap(str(HOME / "hands.ico"))
+        except tk.TclError:
+            pass
+        z = self.z = r.winfo_fpixels("1i") / 96
+        w, h = int(w * z), int(h * z)
+        r.geometry(f"{w}x{h}+{(r.winfo_screenwidth() - w) // 2}+{(r.winfo_screenheight() - h) // 3}")
+        r.resizable(False, False)
+        self.front()
+
+    def front(self):
+        r = self.root
+        r.deiconify()
+        r.attributes("-topmost", True)  # Windows likes to open new windows behind everything else
+        r.lift()
+        r.focus_force()
+        r.after(1200, lambda: r.attributes("-topmost", False))
+
+    def px(self, n):
+        return int(n * self.z)
+
+    def words(self, parent, text, size=10, colour=None, bold=False, wrap=440, gap=(0, 0)):
+        label = self.tk.Label(parent, text=text, bg=parent["bg"], fg=colour or Bar.FG, anchor="w", justify="left",
+                              font=("Segoe UI", size, "bold" if bold else "normal"), wraplength=self.px(wrap))
+        label.pack(fill="x", pady=tuple(self.px(g) for g in gap))
+        return label
+
+    def button(self, parent, text, cmd, hot=False, side="left"):
+        b = self.tk.Button(parent, text=text, command=cmd, bg=Bar.HOT if hot else Bar.LIFT, fg=Bar.FG, bd=0,
+                           relief="flat", font=("Segoe UI", 10), padx=self.px(14), pady=self.px(6),
+                           activebackground=Bar.LIFT if hot else Bar.HOT, activeforeground=Bar.FG,
+                           disabledforeground=Bar.DIM, cursor="hand2")
+        b.bind("<Return>", lambda e: b.invoke())
+        b.pack(side=side, padx=(0, self.px(8)))
+        return b
+
+    def row(self, parent, gap=(8, 0)):
+        f = self.tk.Frame(parent, bg=parent["bg"])
+        f.pack(fill="x", pady=tuple(self.px(g) for g in gap))
+        return f
+
+
+class App(Pane):
+    """The Hands window: how it's doing, settings, help and uninstalling."""
+    # (the names on the left, and each one's method below)
+    PAGES = ("Home", "Settings", "Help", "Uninstall")
+
+    def __init__(self):
+        self.ui, self.shown = queue.Queue(), ""
+        self.again = Inbox(APP_OPEN)
+        self.window(APP_TITLE, 660, 500)
+        tk, px = self.tk, self.px
+        side = tk.Frame(self.root, bg=Bar.CARD, width=px(150))
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Label(side, text="Hands", bg=Bar.CARD, fg=Bar.FG, font=("Segoe UI", 16, "bold"), anchor="w").pack(
+            fill="x", padx=px(18), pady=(px(20), px(14)))
+        self.tabs, self.pages = {}, {}
+        body = tk.Frame(self.root, bg=Bar.BG)
+        body.pack(side="left", fill="both", expand=True, padx=px(26), pady=px(22))
+        for name in self.PAGES:
+            b = tk.Button(side, text=name, command=lambda n=name: self.open(n), bg=Bar.CARD, fg=Bar.FG, bd=0,
+                          relief="flat", anchor="w", font=("Segoe UI", 11), padx=px(18), pady=px(7), cursor="hand2",
+                          highlightbackground=Bar.CARD,
+                          activebackground=Bar.LIFT, activeforeground=Bar.FG)
+            b.bind("<Return>", lambda e, b=b: b.invoke())
+            b.pack(fill="x")
+            self.tabs[name], self.pages[name] = b, tk.Frame(body, bg=Bar.BG)
+            getattr(self, name.lower())(self.pages[name])
+        tk.Label(side, text=f"Version {VERSION}", bg=Bar.CARD, fg=Bar.DIM, font=("Segoe UI", 9), anchor="w").pack(
+            side="bottom", fill="x", padx=px(18), pady=px(14))
+        self.open("Home")
+        self.names = {}
+        self.tick()
+        threading.Thread(target=list_in_windows, daemon=True).start()
+
+    def open(self, name):
+        for n, b in self.tabs.items():
+            b.config(bg=Bar.LIFT if n == name else Bar.CARD)
+        if self.shown:
+            self.pages[self.shown].pack_forget()
+        self.pages[name].pack(fill="both", expand=True)
+        self.shown = name
+
+    # ----- pages -----
+    def home(self, p):
+        self.words(p, "Talk, and Claude works your PC", 16, bold=True, gap=(0, 14))
+        self.claude = self.words(p, "", 11, gap=(0, 2))
+        self.popup = self.words(p, "", 11, gap=(0, 14))
+        self.words(p, "Press Ctrl+Alt+H anywhere and say what you want. Press Esc twice to stop Claude.", 11, Bar.DIM)
+        row = self.row(p, (16, 0))
+        self.button(row, "Talk", self.talk, hot=True)
+        self.button(row, "Stop Claude", self.stop)
+        self.words(p, "Try saying", 11, bold=True, gap=(26, 6))
+        for line in ("“Open Spotify and play some jazz”", "“Open the calculator, and with another agent open Notepad”",
+                     "“What's this?” with your mouse on something", "“Show me where to change the volume”"):
+            self.words(p, line, 10, Bar.DIM, gap=(0, 3))
+
+    def settings(self, p):
+        self.words(p, "Settings", 16, bold=True, gap=(0, 10))
+        now = settings()
+        self.choice(p, "While I talk", "Claude starts on each sentence while you're still talking.", "live",
+                    [("Off", False), ("On", True)], bool(now.get("live")))
+        self.choice(p, "Send after a pause of", "How long you go quiet before your words are sent.", "send_after",
+                    [("Short", 0.8), ("Normal", 1.3), ("Long", 2.5)], now.get("send_after", 1.3))
+        self.choice(p, "Claude's screen", "Give Claude its own monitor and keep the rest, and the mouse.", "screen",
+                    [("All", 0)] + [(str(i), i) for i in range(1, min(len(screens()), 6) + 1)], saved_screen())
+        self.choice(p, "Claude's cursors", "Show where each agent is and what it's doing.", "cursors",
+                    [("Off", False), ("On", True)], now.get("cursors", True))
+        self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
+                    [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
+        self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
+
+    def choice(self, parent, title, about, key, options, now):
+        """A setting: its name on the left, and a button for each choice on the right."""
+        row, buttons = self.row(parent, (7, 5)), []
+        pick = self.tk.Frame(row, bg=Bar.BG)
+        pick.pack(side="right")
+        text = self.tk.Frame(row, bg=Bar.BG)
+        text.pack(side="left", fill="x", expand=True)
+        self.words(text, title, 11)
+        self.words(text, about, 9, Bar.DIM, wrap=250)
+
+        def paint(value):
+            for b, v in buttons:
+                b.config(bg=Bar.HOT if v == value else Bar.LIFT)
+
+        def set_to(value):
+            save_settings(**{key: value})
+            paint(value)
+        for name, value in options:
+            b = self.tk.Button(pick, text=name, command=lambda v=value: set_to(v), fg=Bar.FG, bd=0, relief="flat",
+                               font=("Segoe UI", 9), padx=self.px(10), pady=self.px(4), cursor="hand2",
+                               activebackground=Bar.HOT, activeforeground=Bar.FG)
+            b.bind("<Return>", lambda e, b=b: b.invoke())
+            b.pack(side="left", padx=(self.px(2), 0))
+            buttons.append((b, value))
+        paint(now)
+        self.paint = {**getattr(self, "paint", {}), key: paint}
+
+    def help(self, p):
+        self.words(p, "Help", 16, bold=True, gap=(0, 10))
+        self.words(p, "If Claude uses its own computer control instead of Hands, turn off “computer use” in the "
+                      "Claude app's settings. Hands' Stop button and checks only work when it's using Hands.",
+                   10, Bar.DIM, gap=(0, 12))
+        for name, about, cmd in (
+                ("Check for updates", "Hands also checks by itself each time Claude starts.", self.look_for_update),
+                ("Repair", "Runs setup again, for when something isn't working.", self.repair),
+                ("Copy problem report", "Copies the version and the last 60 log lines, to paste to Claude. It can "
+                                        "include app and button names, so look before you share it.", self.report),
+                ("Open the Hands folder", "Settings and logs live here.", lambda: os.startfile(HOME))):
+            row = self.row(p, (4, 0))
+            self.button(row, name, cmd)
+            self.words(p, about, 9, Bar.DIM, gap=(3, 7))
+        self.note = self.words(p, "", 10, Bar.HOT, gap=(6, 0))
+
+    def uninstall(self, p):
+        self.words(p, "Uninstall Hands", 16, bold=True, gap=(0, 10))
+        self.words(p, "You don't need to do this to get a new version. Hands updates itself, and each new version "
+                      "replaces the old one.", 11, gap=(0, 10))
+        self.words(p, "Uninstalling removes Hands, its settings and its logs. It asks you again before it removes "
+                      "anything.", 11, Bar.DIM, gap=(0, 6))
+        self.button(self.row(p, (12, 0)), "Uninstall...", self.leave, hot=True)
+
+    # ----- what the buttons do -----
+    def talk(self):
+        if self.names["VoiceBar"].exists():
+            post(OPEN, "talk")
+        else:
+            start_bar("--stay")
+
+    def stop(self):
+        post(CONTROL, "stop")
+
+    def repair(self):
+        run_plain()
+        self.root.destroy()
+
+    def leave(self):
+        run_plain("--uninstall")
+        self.root.destroy()
+
+    def look_for_update(self):
+        self.note.config(text="Checking...")
+
+        def look():
+            update()
+            now = version_of(Path(__file__).read_text(encoding="utf-8"))
+            self.ui.put(f"Version {'.'.join(map(str, now))} is ready. Quit and reopen Claude to use it."
+                        if now > version_of(f'VERSION = "{VERSION}"') else f"You have the newest version ({VERSION}), "
+                        "or Hands couldn't reach the internet.")
+        threading.Thread(target=look, daemon=True).start()
+
+    def report(self):
+        try:
+            lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+        except OSError:
+            lines = ["(no log yet)"]
+        self.root.clipboard_clear()
+        self.root.clipboard_append("\n".join([f"Hands {VERSION}", self.claude["text"], self.popup["text"], *lines]))
+        self.note.config(text="Copied. Paste it into a chat with Claude.")
+
+    def tick(self):
+        """Once a second: is everything running, and has the pop-up changed a setting?"""
+        try:
+            for n in ("Server", "VoiceBar"):
+                self.names[n] = self.names.get(n) or Named(n)
+            on, up = self.names["Server"].exists(), self.names["VoiceBar"].exists()
+            self.claude.config(text="●  Connected to Claude" if on else
+                               "●  Not connected. Open the Claude app, then wait a few seconds.",
+                               fg="#5cb87a" if on else Bar.HOT)
+            self.popup.config(text="●  The pop-up is ready" if up else "●  The pop-up is closed. Press Talk to open it.",
+                              fg="#5cb87a" if up else Bar.DIM)
+            now = settings()
+            if now:
+                for key, value in (("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
+                                   ("screen", saved_screen())):
+                    self.paint[key](value)
+            if self.again.get():  # opened a second time
+                self.front()
+            while not self.ui.empty():
+                self.note.config(text=self.ui.get_nowait())
+        except Exception as e:
+            log(f"app: {type(e).__name__}: {e}")
+        self.root.after(1000, self.tick)
+
+
+class Uninstaller(Pane):
+    """Asks, then takes Hands off this PC."""
+
+    def __init__(self):
+        self.ui = queue.Queue()
+        self.window(f"Uninstall {APP_TITLE}", 500, 330)
+        self.body = None
+        self.downloads = self.tk.BooleanVar(value=True)
+        self.ask()
+        self.tick()
+
+    def page(self, title, text):
+        if self.body:
+            self.body.destroy()
+        self.body = self.tk.Frame(self.root, bg=Bar.BG)
+        self.body.pack(fill="both", expand=True, padx=self.px(28), pady=self.px(24))
+        self.words(self.body, title, 16, bold=True, gap=(0, 10))
+        return self.words(self.body, text, 11, gap=(0, 8))
+
+    def ask(self):
+        self.page("Uninstall Hands?", "This removes Hands, its settings and its logs from this PC. Your Claude app and "
+                                      "your chats stay.")
+        self.tk.Checkbutton(self.body, text="Also remove its downloads (about 2.5 GB)", variable=self.downloads,
+                            bg=Bar.BG, fg=Bar.FG, selectcolor=Bar.CARD, activebackground=Bar.BG,
+                            activeforeground=Bar.FG, font=("Segoe UI", 10), anchor="w", bd=0).pack(fill="x")
+        self.words(self.body, "That's the speech model and the parts Hands runs on.", 9, Bar.DIM, gap=(2, 0))
+        row = self.row(self.body, (20, 0))
+        self.button(row, "Uninstall", self.disconnect, hot=True)
+        self.button(row, "Cancel", self.root.destroy)
+
+    def disconnect(self):
+        """Claude keeps its own list of extensions, so it has to be taken out there."""
+        if not in_claude():
+            self.go()
+            return
+        self.page("First, take it out of Claude", "In the Claude app, open Settings, then Extensions. Find Hands and "
+                                                  "choose Uninstall or Remove.\n\nThis window carries on by itself "
+                                                  "once that's done.")
+        self.button(self.row(self.body, (12, 0)), "Skip this", self.go)
+        self.waiting = True
+
+    def go(self):
+        self.waiting = False
+        self.status = self.page("Uninstalling", "Starting...")
+
+        def work(downloads=self.downloads.get()):
+            try:
+                self.ui.put(("done", uninstall(downloads, lambda t: self.ui.put(("say", t)))))
+            except Exception as e:
+                self.ui.put(("done", [f"everything ({type(e).__name__}: {str(e)[:120]})"]))
+        threading.Thread(target=work, daemon=True).start()
+
+    waiting = False
+
+    def finish(self, left):
+        if left:
+            self.page("Not everything could be removed", "Restart your PC and uninstall again, or delete these "
+                                                         "yourself:\n\n" + "\n".join(left)[:500])
+        else:
+            self.page("Hands is uninstalled", ("Claude still lists the Hands extension. Take it out in Claude's "
+                                               "Settings, under Extensions." if in_claude() else
+                                               "If Claude still lists Hands under Settings, Extensions, take it out there.")
+                      + "\n\nuv, the free tool that ran Hands, is still here in case another program uses it.")
+        self.button(self.row(self.body, (12, 0)), "Close", self.root.destroy, hot=True)
+
+    def tick(self):
+        while not self.ui.empty():
+            kind, data = self.ui.get_nowait()
+            if kind == "say":
+                self.status.config(text=data)
+            else:
+                self.finish(data)
+        if self.waiting and not in_claude():
+            self.go()
+        self.root.after(300, self.tick)
+
+
+def run_window(name, make):
+    """Open one of these windows, or bring it forward if it's already open."""
+    if not Named(name).create():
+        if name == "App":  # (a message from the uninstaller would bring the folder back)
+            post(APP_OPEN, True)
+        return
+    make().root.mainloop()
+
+
 def main():
     if "--prepare" in sys.argv:
         return
@@ -3676,10 +4166,15 @@ def main():
     elif "--mcp" in sys.argv:
         serve()
     elif "--open" in sys.argv:
-        if Named("VoiceBar").exists():
-            post(OPEN, True)
-        else:
-            start_bar("--stay")
+        run_window("App", App)
+    elif "--uninstall" in sys.argv:
+        os.chdir(Path.home())  # Windows won't delete a folder that a program is working in
+        if "--go" not in sys.argv:  # start again without uv, which would lock its downloads
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--uninstall", "--go"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=0x08000000)
+            return
+        run_window("Uninstall", Uninstaller)
     else:
         try:
             Setup().root.mainloop()

@@ -13,7 +13,8 @@ separate processes:
 | `--mcp` | MCP server, started by the Claude desktop app as an extension | `Server`, `Hands`, `PC`, `serve()` |
 | `--bar` | The Ctrl+Alt+H pop-up. Listens (faster-whisper) and types the words into the Claude app | `Bar`, `Ears`, `Chopper`, `type_into_claude` |
 | nothing | Setup window | `Setup` |
-| `--open` | Start menu shortcut, opens the pop-up | `main()` |
+| `--open` | Start menu shortcut and Hands.exe: the app window | `App` |
+| `--uninstall` | Uninstaller, in plain Python so it can delete the downloads | `Uninstaller`, `uninstall()` |
 
 They talk through small files in `%USERPROFILE%\.hands` (`post()` / `Inbox`) and named mutexes
 (`Named`). `Hands` holds the rules and actions, `PC` holds the Windows calls.
@@ -44,6 +45,13 @@ own sub-agents reportedly can't reach desktop extensions. If they can, each just
 draws them. They're only pictures: click-through, never focused, kept out of screenshots. Never put typed
 text in one.
 
+**Hands' own windows** (`OWN`): tkinter buttons have no names in UI Automation, so `RISKY` can't judge them.
+`guard()` blocks Claude from the app, setup and uninstall windows altogether. Settings changed there reach the
+pop-up through `Bar.catch_up()`.
+
+**Uninstalling:** `uninstall()` must never call `log()`, which would bring the folder back. It leaves Claude's
+own extension files alone, because the app keeps a list of them, and leaves uv, which other programs may use.
+
 **Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
 `_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds
 "(pointing)" to the message. Claude then calls `pointed_at`. The name on screen never goes in the message
@@ -56,7 +64,7 @@ itself, because it's untrusted. `Hands.pointed()` checks it's still there before
 3. Quick check on any computer: `pip install numpy pillow "mcp<2"`, then `python tests/logic.py`.
 4. Full check on real Windows, about 4 minutes: commit, then `git push origin HEAD:test`. GitHub Actions
    pushes `results/` to the `test-results` branch: `git fetch origin test-results`, then read
-   `results/e2e.txt` (it must end `ALL PASSED`), `logic.txt`, `connect.txt`, `log.txt` and the screenshots.
+   `results/e2e.txt` (it must end `ALL PASSED`), `app.txt` (the same), `logic.txt`, `connect.txt`, `log.txt` and the screenshots.
 5. Only then push to `main`. **Every installed copy downloads main's Hands.bat and runs it.** The owner
    wants each finished version published there.
 
