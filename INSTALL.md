@@ -50,7 +50,7 @@ It replaces an older version.
 |---|---|
 | The Hands window says "Not connected" | Open Claude and wait a few seconds. If that doesn't help, choose **Help**, then **Repair** |
 | Claude says it can't control the PC | In Claude's settings, open **Extensions** and check Hands is there and turned on |
-| Ctrl+Alt+H does nothing | Open **Hands** from the Start menu and press **Talk** |
+| Ctrl+Alt+H does nothing | Open **Hands** from the Start menu and press **Talk**. If it opens Settings instead, **Talking** is off there |
 | It can't hear you | Check Windows' microphone privacy settings. You can type in the pop-up instead |
 | Setup stops | Check your internet and free space, then press **Try again** |
 | Something else | In the Hands window, choose **Help**, then **Copy problem report**, and paste it to Claude. Read it first, because it can include app, button and agent names |

@@ -26,6 +26,7 @@ try:
     srv = json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']
     server = subprocess.Popen([srv['command'], *srv['args']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ok('server is up', wait(h.Named('Server').exists, 60))
+    talk = h.Bar.__new__(h.Bar); talk.talk = 'app'; before = talk.can_talk(); held = h.Named('App'); held.create(); ok('talking only works with the window open', not before and talk.can_talk()); held.k.CloseHandle(held.handle)
     a = h.App(); fits = {}
     for n in h.App.PAGES: a.open(n); a.root.update(); p = a.pages[n]; fits[n] = p.winfo_reqheight(), p.winfo_height()
     a.root.destroy(); ok('every page fits in the window', all(need <= has for need, has in fits.values()), fits)
