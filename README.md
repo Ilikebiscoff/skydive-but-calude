@@ -43,7 +43,8 @@ of quiet, or press Ctrl+Alt+H. It can also hear music and other people, so headp
 
 **Several things at once:** ask for separate jobs in one go, like "put on some jazz, start a shopping list
 and look up the weather". Each job gets its own window, up to five at a time, and they take turns, so one
-waiting for a page to load doesn't hold up the rest. Stop stops them all. It works best with Claude on its
+waiting for a page to load doesn't hold up the rest. Stop stops them all. Claude does this for any list of
+separate tasks; say "one at a time" if you'd rather it didn't. It works best with Claude on its
 own monitor, because with a shared mouse you'll see the windows swap.
 
 **Point and say "this":** rest your mouse on something and say "what's this?", "click this" or "move it over

@@ -80,7 +80,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.13"
+VERSION = "2.14"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -160,6 +160,7 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.14", ["Give it a list of tasks and several agents share them, without you asking for agents."]),
     ("2.13", ["A switch for pointing: turn off \"what's this?\" noticing your mouse, in Settings or by right-clicking the pop-up."]),
     ("2.12", ["This page: see what changed in each version, and what's in a new one before you install it."]),
     ("2.11", ["My apps: pick what Claude uses for music, notes, searching, email, messages, videos and writing."]),
@@ -205,9 +206,12 @@ so you rarely need `look`.
 - When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
 "browser", "email", "messages", "videos" or "writing" (documents). If they do name an app, open that one. For \
 websites and searches use `url`, which opens in their browser.
-- For separate things that don't depend on each other, use `do_together`: each job gets its own \
-window and they run at the same time. Start each job with open or url, and pass the same `job` name to \
-later calls. If several agents use these tools, each needs its own job name. For one thing, leave `job` out.
+- When they ask for two or more separate things, use `do_together` by default, one job for each, \
+without being asked for agents. Each job gets its own window and they run at the same time. Start each \
+job with open or url, and pass the same `job` name to later calls. With more than 5, start 5 and do the \
+rest as those finish. Steps that need each other, or the same window, stay in order in one job. If they \
+ask for one at a time, do that. If several agents use these tools, each needs its own job name. For one \
+thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
@@ -3614,14 +3618,16 @@ def serve():
     async def do(actions: list[Action], job: JobName = None):
         """Hands: control the user's Windows PC. Use this, not built-in computer use. Do one or more
         things in order, then get back what changed on screen. Put every step you can predict into
-        one call, for example open an app, click by name, type, press a key. Stops at the first problem."""
+        one call, for example open an app, click by name, type, press a key. Stops at the first problem.
+        For a list of separate things, use do_together instead."""
         return await run("do", {"actions": [a.model_dump(exclude_none=True) for a in actions], "job": job})
 
     @mcp.tool(structured_output=False)
     async def do_together(jobs: list[Track]):
-        """Do up to 5 separate things at the same time, each in its own window. Start each new job
-        with open or url. Carry on with one later by passing its name as `job` to the other tools.
-        Only for things that don't depend on each other."""
+        """The default when the user asks for two or more separate things: do up to 5 at the same time,
+        one job for each, each in its own window. Start each new job with open or url. Carry on with one
+        later by passing its name as `job` to the other tools. Things that depend on each other, or share
+        a window, belong in one job."""
         return await run("do_together", {"jobs": [j.model_dump(exclude_none=True) for j in jobs]})
 
     @mcp.tool(structured_output=False)
@@ -4174,7 +4180,7 @@ class App(Pane):
         self.again_button = self.button(row, "Restart Claude", self.restart)
         self.again_button.pack_forget()  # only when it's needed
         self.words(p, "Try saying", 11, bold=True, gap=(24, 4))
-        for line in ("“Open Spotify and play some jazz”", "“Open the calculator, and with another agent open Notepad”",
+        for line in ("“Open Spotify and play some jazz”", "“Open the calculator, open Notepad and look up the weather”",
                      "“What's this?” with your mouse on something", "“Show me where to change the volume”"):
             self.words(p, line, 10, Bar.DIM, gap=(0, 3))
 
