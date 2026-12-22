@@ -78,3 +78,14 @@
 2026-12-22 21:18:17  note: do, 2 steps
 2026-12-22 21:18:17  note: clicked Don't Save
 2026-12-22 21:18:17  note: typed 16 characters
+2026-12-22 21:18:31  a: do, 2 steps
+2026-12-22 21:18:38  a: opened Minecraft Launcher
+2026-12-22 21:18:42  a: found Installations, 4s
+2026-12-22 21:18:47  g: do, 3 steps
+2026-12-22 21:18:47  g: REFUSED This job has no window yet. Start it with open or url.
+2026-12-22 21:19:06  g: do, 3 steps
+2026-12-22 21:19:06  g: REFUSED This job has no window yet. Start it with open or url.
+2026-12-22 21:19:12  g: do, 1 step
+2026-12-22 21:19:12  g: REFUSED This job has no window yet. Start it with open or url.
+2026-12-22 21:19:13  n: do, 2 steps
+2026-12-22 21:19:14  n: REFUSED No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.

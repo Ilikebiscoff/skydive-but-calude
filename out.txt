@@ -1,35 +1,54 @@
-## do {"job": "note", "actions": [{"op": "open", "name": "notepad"}, {"op": "key", "keys": "ctrl+n"}, {"op": "type", "text": "Call the dentist"}]} 0.0-0.7s
-Done: opened *Untitled - Notepad; pressed ctrl+n.
-Stopped at type: Nothing was typed: a box with a question is open, and it has no text box selected. Answer it first.
-<screen>
-Window: Notepad (notepad.exe)
-[1] Text Do you want to save changes to Untitled?
-[2] Button Save
-[3] Button Don't Save
-[4] Button Cancel
-[5] Button Close
-</screen>
+## _shell 0.0s SUCCESS: The process "javaw.exe" with PID 2400 has been terminated.
+SUCCESS: The process "MinecraftLauncher.exe" with PID 9976 has been terminated.
 
-## do {"job": "note", "actions": [{"op": "click", "name": "Don't Save"}, {"op": "type", "text": "Call the dentist"}]} 4.0-4.8s
-Done: clicked Don't Save; typed 16 characters.
+
+## do {"job": "a", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}]} 1.0-12.2s
+Done: opened Minecraft Launcher; found Installations.
 <screen>
-Window: *Untitled - Notepad (notepad.exe)
-[6] Document Text Editor = 'Call the dentist'
-[7] Button Line up
-[8] Button Line down
-[9] Button Column left
-[10] Button Column right
-[11] Text Ln 1, Col 17
-[12] Text 100%
-[13] Text Windows (CRLF)
-[14] Text UTF-8
-[15] MenuItem System
-[16] Button Minimize
-[17] Button Maximize
-[18] Button Close
-[19] MenuItem File
-[20] MenuItem Edit
-[21] MenuItem Format
-[22] MenuItem View
-[23] MenuItem Help
+Window: Minecraft Launcher (minecraftlauncher.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[10] Words MINECRAFT: JAVA EDITION
+[11] Words News
+[12] Words Play
+[13] Words Installations
+[14] Words Skins
+[15] Words Patch Notes
+[16] Words Minecraft: Java Edition
+[17] Words Minecraft for Windows
+[18] Words Minecraft Dungeons
+[19] Words Minecraft Legends
+[20] Words Latest release
+[21] Words 1.21.4
+[22] Words Settings
+[23] Words player
 </screen>
+Here's a picture of it, 1016x659. x and y in do and show now go by this one, so there's no need for look.
+[picture look_a_1.jpg]
+
+## do {"job": "g", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}, {"op": "look"}]} 10.0-10.0s
+Error executing tool do: 1 validation error for doArguments
+actions.2.op
+  Input should be 'open', 'url', 'click', 'type', 'key', 'scroll', 'wait' or 'stop' [type=literal_error, input_value='look', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/literal_error
+
+## do {"job": "g", "actions": [{"op": "click", "x": 608, "y": 557, "label": "PLAY"}, {"op": "wait", "name": "Singleplayer", "seconds": 45}, {"op": "click", "x": 300, "y": 115, "label": "spot"}]} 17.0-17.2s
+Done: nothing.
+Stopped at click: This job has no window yet. Start it with open or url.
+(Screen not read: This job has no window yet. Start it with open or url.)
+
+## do {"job": "g", "actions": [{"op": "click", "name": "Singleplayer"}, {"op": "wait", "name": "Create New World"}, {"op": "click", "x": 300, "y": 115, "label": "My survival"}]} 36.0-36.3s
+Done: nothing.
+Stopped at click: This job has no window yet. Start it with open or url.
+(Screen not read: This job has no window yet. Start it with open or url.)
+
+## do {"job": "g", "actions": [{"op": "click", "x": 355, "y": 475, "label": "Delete"}]} 42.0-42.2s
+Done: nothing.
+Stopped at click: This job has no window yet. Start it with open or url.
+(Screen not read: This job has no window yet. Start it with open or url.)
+
+## do {"job": "n", "actions": [{"op": "open", "name": "minecraft 1.21.4"}, {"op": "click", "name": "Delete"}]} 42.5-43.6s
+Done: nothing.
+Stopped at open: No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.
+(Screen not read: This job has no window yet. Start it with open or url.)
+
+## _stop 47.0s pressed Stop

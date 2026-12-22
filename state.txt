@@ -6,3 +6,5 @@ menu up after 8s
 clicked Singleplayer
 clicked New World
 lost the focus
+launcher splash
+launcher window open
