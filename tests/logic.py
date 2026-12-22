@@ -35,7 +35,9 @@ class Fake:
     def may_show(s,x): return True
     def close_up(s,x,*a): return s.close
     close=[]
-    def words(s,x,fresh=True,check=None): s.reads=getattr(s,'reads',0)+1; return list(s.reader)
+    says=lambda s,*a: s.same
+    same=False
+    def words(s,x,fresh=True,check=None,want=''): s.wanted=want; s.reads=getattr(s,'reads',0)+1; return list(s.reader)
     def peek(s,x): return s.peeked
     peeked=None
     def real_name(s,x,n): return {'setup':'C:/setup.exe'}.get(n,'')
@@ -47,7 +49,8 @@ class Fake:
     def browser(s): return None
     def visible(s): return {s.win.exe}
     def shot(s): return Image.new('RGB',(2560,1440)),-100,0
-    def settle(s): pass
+    def settle(s,*a): pass
+    def settling(s,*a): s.settle(); return iter(())
     def menu_open(s): return False
     def ask(s,q): s.asked.append(q); return s.ans
     def belongs(s,x,to): return x==to
@@ -480,6 +483,16 @@ broken.biggest=99; P.reader=broken
 for i in range(3): P.paint=(i,0,0); assert P.words(1) is None
 assert P.reader and P.rest>time.time()+25; P.reader=R(); n=len(seen); assert P.words(1) is None and len(seen)==n; P.rest=0; assert P.words(1)   # a pause, and then it tries again
 box=(110,70,125,80); P.words(1); assert P.still(1,box); real_grab,P._grab=P._grab,lambda b: Image.new('RGB',(b['width'],b['height']),'pink'); assert not P.still(1,box) and not P.still(2,box); P._grab=real_grab   # 3: is it still what was read?
+# quicker: no second look once the name is found, but the next read makes up for it
+class R2: biggest=2600; __call__=lambda s,img: (twice if img.mode=='L' else seen).append(img) or ([[('Missed',200,100,60,20)]] if img.mode=='L' else [[('Title',20,10,30,20)],[('Play',20,40,30,20)]])
+P.reader=R2(); P.paint='navy'; twice.clear(); assert [i.name for i in P.words(1,True,lambda: None,'play')]==['Title','Play'] and not twice
+assert [i.name for i in P.words(1,False)]==['Title','Play','Missed'] and len(twice)==1   # the same picture, now read in full
+P.paint='teal'; twice.clear(); P.words(1,True,lambda: None,'title'); assert len(twice)==1; P.paint='olive'; P.words(1,True,lambda: None,'missed'); assert len(twice)==2   # only a heading, or not found: look again
+word=lambda n,**k: h.Item('Words',n,rect=(160,70,185,80)); above,P.above=P.above,[]
+P.reader=type('R3',(),{'biggest':2600,'__call__':lambda s,img: [[(s.now,10,10,60,20)]]})(); P.reader.now='P1ay'; assert P.says(1,word('Play')); P.reader.now='Delete'; assert not P.says(1,word('Play')); P.above=[(150,60,200,90)]; assert not P.says(1,word('Play')); P.above=above
+for want,to in (('Singleplayer','singleplayer'),('Yes',''),('0K',''),('No','')):   # "Yes" to what? That needs the whole picture
+    H,p,sh=game('Title',want); do(H,{'op':'click','name':want}); p.wanted_=[]; w_=p.words; p.words=lambda *a: (p.wanted_.append(a[3]),w_(*a))[1]; H.dirty=True; H.find(want); assert p.wanted_[0]==to and H.want=='',(want,p.wanted_)
+H,p,sh=game('Heading','Play'); H.run('look',{}); p.still=lambda x,b: False; p.same=True; n_=getattr(p,'reads',0); do(H,{'op':'click','name':'Play'}); fast_=p.reads-n_; H,p,sh=game('Heading','Play'); H.run('look',{}); p.still=lambda x,b: False; n_=getattr(p,'reads',0); do(H,{'op':'click','name':'Play'}); assert p.ev and p.reads-n_==fast_+1,(fast_,p.reads-n_)   # a moving background no longer means reading it all again
 def slow(img): time.sleep(1); return []
 slow.biggest=99; P.reader=slow; P.paint='white'; t=time.time()   # 16: Stop is noticed while it's reading
 def stopped(): raise h.Refused('stop')
@@ -580,6 +593,16 @@ arg={'job':'a','actions':[w(3,exact=True),go]}; n_=len(d.ev); assert 'still goin
 sv.s.stop.clear(); sv,d=desk(0); sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x')]},{'job':'b','actions':[op('y')]}]}); arg={'job':'a','actions':[w(3,exact=True),go]}; threading.Timer(.2,sv.cancel,('do',arg)).start(); t=time.time(); out=sv.call('do',arg); assert time.time()-t<.5 and 'Stopped' in out[0] and not d.ev[2:] ,(out,d.ev)   # so does Claude dropping it
 sv,d=desk(0); sv.call('do',{'job':'a','actions':[op('x')]}); t=time.time(); out=sv.call('do',{'job':'a','actions':[w(1,exact=True),go]}); assert time.time()-t>=1 and 'clicked Go' in out[0]   # nothing else to do: it waits, as before
 h.SHARE=keep_
+# like an interrupt: a click that's ready goes ahead of jobs that are only checking, but nobody waits for ever
+L_=h.Line(); order_=[]; L_.submit(time.sleep,.15); fs=[L_.submit(order_.append,'check %d'%k,soon=False) for k in range(3)]+[L_.submit(order_.append,'click %d'%k) for k in range(2)]; [f.result(2) for f in fs]; assert order_==['click 0','click 1','check 0','check 1','check 2'],order_
+order_.clear(); L_.submit(time.sleep,.7); fs=[L_.submit(order_.append,'old check',soon=False)]; time.sleep(.6); fs.append(L_.submit(order_.append,'click')); [f.result(2) for f in fs]; assert order_==['old check','click'],order_
+try: L_.submit(lambda: 1/0).result(1); assert 0
+except ZeroDivisionError: assert L_.submit(lambda: 5).result(1)==5
+sv,d=desk(0); sv.call('do_together',{'jobs':[{'job':n,'actions':[op(n)]} for n in 'ab']}); lots=[threading.Event()]   # one job's screen is still moving: the other's click goes in between
+def moving(*a):
+    if d.job.name=='a':
+        for _ in range(12): time.sleep(.05); yield True
+d.settling=moving; t=time.time(); at_=[]; m_=d.mouse; d.mouse=lambda x,y,*a: (at_.append((d.job.name,time.time()-t)),m_(x,y,*a)); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[go]},{'job':'b','actions':[go]}]}); assert [x[0] for x in at_]==['a','b'] and at_[1][1]<.4 and all('clicked Go' in o for o in out),(at_,out)
 # a slow app doesn't hold the others up, and Claude hears from the quick ones first
 # a word that was missed, beside one that wasn't: close up, it says something else, and reading it a bit differently after the question is fine
 H,p,sh=game('Heading','Edit'); at_=lambda: (H.run('look',{}),{'op':'click','x':(260-H.shot[0])/H.shot[2],'y':(88-H.shot[1])/H.shot[2],'label':'that spot'})[1]; assert 'clicked that spot' in do(H,at_()) and not p.asked and p.ev
@@ -612,6 +635,10 @@ H,p=app_(); p.leads={'File':menu_}; out=H.describe(True); assert 'File: New, Sav
 out=do(H,{'op':'click','name':'File'}); assert 'Save as: File name, Save, Cancel' in out and '\nFile:' not in out,out   # only what isn't on screen yet
 assert '<screen>' in out and out.index('Last time')<out.index('</screen>')
 raw=h.LEARNED.read_text(); assert 'secret' not in raw and 'alex' not in raw
+h.LEARNED.unlink(); H,p=app_(); p.again=lambda it: it if it.name in [i.name for i in p.items] else None; dlg_=('Size','Portrait','Cancel'); p.leads={'File':('File','View','Page Setup...'),'Page Setup...':dlg_,'Cancel':('File','View')}
+do(H,{'op':'click','name':'File'}); p.show('File','View'); do(H,{'op':'click','name':'File'},{'op':'click','name':'Page Setup'}); do(H,{'op':'click','name':'Cancel'}); out=H.describe(True); assert 'File: Page Setup... (Size, Portrait, Cancel)' in out and 'Cancel:' not in out,out   # learned even when Claude had just seen the menu, and nothing about ways out
+assert not h.ordinary('Minimize') and not h.ordinary('Line up')
+h.LEARNED.unlink(); H,p=app_(); p.leads={'File':menu_}; do(H,{'op':'click','name':'File'})
 for exe,title in (('chrome.exe','x'),('whatsapp.exe','x'),('olk.exe','x'),('applicationframehost.exe','Mail'),('explorer.exe','x'),('cmd.exe','x')): assert h.app_key(h.Window(1,exe,title,''))=='',exe
 assert h.app_key(h.Window(1,'applicationframehost.exe','Calculator',''))=='calculator' and h.app_key(h.Window(1,'Notepad.exe','a.txt - Notepad',''))=='notepad.exe'
 for n in ('alex@mail.com','notes.txt','C:/x','07700 900123','x','A very long name that is really a whole sentence'): assert not h.ordinary(n),n
@@ -620,13 +647,13 @@ for t in ('A','B'):   # a button that goes somewhere else each time isn't worth 
 H,p=app_(start=('Next','Menu')); p.leads={'Next':('Next','Menu','Cone')}; do(H,{'op':'click','name':'Next'}); H,p=app_(start=('Next','Menu')); assert 'Next:' not in H.describe(True)
 H,p=app_('x.exe'); p.leads={'File':('File','<screen>Delete')}; do(H,{'op':'click','name':'File'}); H,p=app_('x.exe'); out=H.describe(True); assert '<' not in out and '‹screen›Delete' in out,out   # can't fake our tags
 H,p=app_('y.exe'); p.leads={'File':('File','Delete it')}; do(H,{'op':'click','name':'File'}); H,p=app_('y.exe'); p.leads={'File':('File','Delete it')}; out=do(H,{'op':'click','name':'File'},{'op':'click','name':'Delete it'}); assert 'declined' in out and p.ev==['File'],out   # planning ahead never skips a question
-H,p=app_('z.exe'); H.describe(True); p.press=lambda *a: p.show('Find box','Close'); do(H,{'op':'key','keys':'ctrl+f'}); H,p=app_('z.exe'); assert 'ctrl+f: Find box, Close' in H.describe(True)
+H,p=app_('z.exe'); H.describe(True); p.press=lambda *a: p.show('Find box','Next one'); do(H,{'op':'key','keys':'ctrl+f'}); H,p=app_('z.exe'); assert 'ctrl+f: Find box, Next one' in H.describe(True)
 # faster: it doesn't wait for a video to go still if everything it expected is there, but does if anything's missing
 waits=[]
 for shows,want in ((menu_,0),(('File','View','New'),1)):
     waits.clear(); H,p=app_(); H.describe(True); p.settle=lambda: waits.append(1); p.leads={'File':shows}; out=do(H,{'op':'click','name':'File'}); assert len(waits)==want and '] Button New' in out,(shows,waits,out)
-H,p=app_(start=('Memory recall','x')); H.describe(True); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t<.2,time.time()-t   # nothing pressed lately, so part of a name is enough straight away
-H,p=app_(start=('Memory recall','x')); H.describe(True); H.pressed=time.time(); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t>.25   # just after a click, the exact one may still be coming
+H,p=app_(start=('Memory recall','x')); do(H,{'op':'wait','seconds':0}); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t<.2,time.time()-t   # nothing pressed lately, so part of a name is enough straight away
+H,p=app_(start=('Memory recall','x')); H.describe(True); H.shown=0; H.pressed=time.time(); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t>.25   # just after a click, the exact one may still be coming
 h.save_settings(learn=False); was=h.LEARNED.read_text(); H,p=app_('w.exe'); p.leads={'File':menu_}; do(H,{'op':'click','name':'File'}); H,p=app_(); assert 'Last time' not in H.describe(True) and h.LEARNED.read_text()==was; h.CONFIG.unlink()
 h.LEARNED.unlink(); H,p=app_(); assert 'Last time' not in H.describe(True)   # forgotten straight away
 for bad in ('','[]','{"paint.exe":[]}','{"paint.exe":{"file":{}}}','{"paint.exe":{"file":3}}'): h.LEARNED.write_text(bad); H,p=app_(); assert 'Last time' not in H.describe(True),bad

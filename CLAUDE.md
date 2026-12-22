@@ -128,6 +128,11 @@ re-reading the window, and falls back to a full read if in any doubt. `tests/see
 unless it says `BUSY` or the wait is `exact` (a delay the user asked for). `dead()` gives up early when a click changed nothing.
 `Server.share()` hands back a slow job while another has nothing to do.
 
+**Speed comes first** (the owner's words: "all we care about is improving the speed"), but never by dropping a check or Stop.
+`Line` lets a job that's ready to act go ahead of ones only checking. `settling()` watches just the window being used, in pieces.
+In a picture, `scan_for()` stops reading once the name is found, and `PC.says()` re-reads one button instead of everything. The log
+says "a slow click" with where the time went.
+
 **Learning apps:** `Lessons` keeps what each button led to in `learned.json` ({app: {button: {name, shows, odd}}}), on this PC only.
 `about_to()` notes the screen before a click, `learn()` compares it after, and `ahead()` adds "Last time, these led to" inside
 `<screen>`, so Claude can send a whole run in one `do`. It's only a hint: every click is still found on the real screen and goes through

@@ -43,4 +43,11 @@ for _ in range(5):
     t = time.time(); r = hands.run('do', {'actions': [{'op': 'click', 'name': 'recall'}]}); times['loose'].append(time.time() - t)
     t = time.time(); r2 = hands.run('do', {'actions': [{'op': 'click', 'name': n} for n in ('7', 'Add', '8', 'Equals')]}); times['calc'].append(time.time() - t)
 print('clicking something by part of its name:', mid(times['loose']), r[0][:40].replace('\n', ' ')); print('four clicks:', mid(times['calc']), r2[0][:60].replace('\n', ' '))
+# a game with a moving background: click in it by name, and see what comes next
+game = subprocess.Popen([str(Path(sys.executable).with_name('pythonw.exe')), 'tests/moving.py']); time.sleep(4); took, bad = [], []
+import tkinter  # noqa: F401,E402
+for n in range(6):
+    front = ctypes.windll.user32.FindWindowW(None, 'Moving game'); pc.focus(front); name, after = (('Singleplayer', 'Create New World'), ('Back', 'Multiplayer'))[n % 2]
+    t = time.time(); r = hands.run('do', {'actions': [{'op': 'click', 'name': name}, {'op': 'wait', 'seconds': 3}]}); took.append(time.time() - t); after in r[0] or bad.append(r[0][:200])
+print('a click in a game that never stops moving, and a 3s pause:', mid(took), bad); game.kill()
 sys.stdout.flush(); os._exit(0)

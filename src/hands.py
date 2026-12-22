@@ -161,8 +161,10 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
-    ("2.19", ["Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
-              "Less waiting: clicks by part of a name are quicker, and Hands moves on as soon as it sees what it expected.",
+    ("2.19", ["Much less waiting: this version is all about speed.",
+              "Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
+              "Several agents at once: a click that's ready goes first, and a video playing in one window doesn't slow the others.",
+              "Buttons in games are found quicker, and so are ones you call by part of their name.",
               "Pauses end as soon as the screen is ready, instead of always taking the full time.",
               "If a click does nothing, Claude finds out in 12 seconds, not 45. And one slow job no longer holds up the others.",
               "It never learns from web pages, chats or email, and it all stays on this PC. Turn it off, or have it forget: My apps."]),
@@ -461,7 +463,9 @@ class Hands:
         self.no = self.over = 0  # the call it's on, and the call in which Claude dropped everything before
         self.running, self.used = threading.Lock(), time.time()
         self.before = None       # what was on screen before the last action, or when Claude last saw it. (): anything's new
+        self.want = ""           # the name it's looking for, so a picture needn't be read any further once that's found
         self.then = None         # the action after this one
+        self.last = ""           # the last thing clicked
         self.arrived = None      # the window, if it has just been read and shows what was expected
         self.led = None          # the click whose result is still to be learned: (app, key, name, what was there before)
         self.agreed = None       # the question the user has just said yes to, and what it was about
@@ -579,8 +583,14 @@ class Hands:
         """This is about to be pressed. Remember what's on screen now, to see what it changes."""
         self.learn()  # what the last one led to, now that this has been found
         self.before = None if self.dirty else self.sight(Window(self.hwnd))
-        if not self.dirty and not self.drawn and kind in LEARN and ordinary(name) and settings().get("learn", True):
-            self.led = self.app, plain(name), clean(name.split("\t")[0], 40), {plain(i.name) for i in self.items.values()}
+        there, key = {plain(i.name) for i in self.items.values()}, plain(name)
+        if self.dirty:  # not read since the last click, but what that leads to may be known
+            known = LESSONS.of(self.app).get(self.last)
+            there = there | {plain(n) for n in known["shows"]} if known and not known["odd"] else None
+        self.last = key
+        if there is not None and not self.drawn and kind in LEARN and ordinary(name) and key not in LEAVING \
+                and settings().get("learn", True):
+            self.led = self.app, key, clean(name.split("\t")[0], 40), there
 
     def learn(self, settled=False):
         led, self.led = self.led, None
@@ -646,7 +656,7 @@ class Hands:
                 self.pc.come_forward()
             except Refused:
                 pass
-        words = self.pc.words(win.hwnd, self.dirty, self.check_stop)
+        words = self.pc.words(win.hwnd, self.dirty, self.check_stop, self.want)
         self.blind = "" if words is not None else self.blind
         return words
 
@@ -715,6 +725,14 @@ class Hands:
         seen = [] if word else self.glance()
         return ["\n".join([text, *seen[:1]]), *seen[1:]]
 
+    def scan_for(self, want):
+        """Read the screen, but only until this name is found. (A "Yes" needs all of it: what is the box asking?)"""
+        self.want = "" if GENERIC.match(want) or fold(want) in GENERIC_WORDS or want == "no" else want
+        try:
+            return self.scan()
+        finally:
+            self.want = ""
+
     def find(self, name, wait=None, title=False):
         """Find something by its visible name, waiting for it to appear. With `title`, a game's own title will do."""
         wait = self.patience if wait is None else min(wait, self.patience) if self.job else wait
@@ -725,7 +743,7 @@ class Hands:
         while True:
             self.check_stop()
             try:
-                win = self.scan()
+                win = self.scan_for(want)
             except Refused:  # a launcher has gone and its game isn't up yet
                 if not title or time.time() - start > wait:
                     raise
@@ -736,7 +754,7 @@ class Hands:
             # A looser match has to wait a moment, in case the exact one is about to appear. That's
             # less likely once the screen has stopped changing, or if nothing has been pressed for a while.
             now = [(i.kind, i.name) for i in self.items.values()]
-            calm = 0 if start - self.pressed > 2 and win.hwnd == self.seen and not self.drawn else 0.3
+            calm = 0 if self.pressed < self.shown and win.hwnd == self.seen and not self.drawn else 0.3
             best = self.seek(want, word, time.time() - start >= min(calm if now == was else 0.8, wait / 2))
             was = now
             if best:
@@ -1079,8 +1097,10 @@ class Hands:
 
     def op_click(self, a, tries=3):
         self.aim(a)
+        began = time.time()
         win = self.pc.front()
         it, (x, y) = self.locate(a)
+        found = time.time()
         win = self.pc.front()  # it may be in a box that has only just opened
         if not inside(self.s.box, x, y):
             raise Refused("That's on a screen the user told you not to use.")
@@ -1128,7 +1148,8 @@ class Hands:
                 if not alike():
                     raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
-        if says and not self.pc.still(win.hwnd, says.rect):  # it has changed since it was read
+        if says and not self.pc.still(win.hwnd, says.rect) and not (
+                not reads and self.pc.says(win.hwnd, says, self.check_stop)):  # it has changed since it was read
             self.dirty = True
             self.scan()
             if not alike():  # so start again, with all the rules
@@ -1136,6 +1157,8 @@ class Hands:
                     raise Refused("The picture keeps changing. Look at it again.")
                 return self.op_click(a, tries - 1)
         self.tell(f"Clicking {called}", (x, y))
+        if time.time() - began > 0.7 and not why:  # for problem reports: what was slow?
+            self.log(f"a slow click: {found - began:.1f}s to find it, {time.time() - found:.1f}s to check it")
         if it and a.get("button", "left") == "left":
             self.about_to(it.kind, it.name)
         else:
@@ -1271,7 +1294,7 @@ class Hands:
         while want and not self.pc.menu_open():  # another job would close an open menu
             self.check_stop()
             try:
-                win = self.scan()
+                win = self.scan_for(want)
                 if op == "wait" and word.search(win.title.lower()):
                     return f"found {clean(name)}"
             except Refused:  # a launcher has gone and its game isn't up yet
@@ -1353,7 +1376,11 @@ class Hands:
             who = "part-way, because you dropped it" if dropped and not self.stopped else "by the user"
             return [f"Stopped {who}. Done before that: {'; '.join(done) or 'nothing'}."]
         if not self.expected():
-            self.pc.settle()
+            for _ in self.pc.settling(0.3 if self.drawn else 0.8):  # a game's picture may never go still
+                if self.job and not self.pc.menu_open():  # (another job would close it)
+                    yield True
+                else:
+                    time.sleep(0.04)
         text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
         self.learn(settled=True)
         self.shown = time.time()
@@ -1506,6 +1533,9 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+LEAVING = set("cancel|close|ok|back|done|exit|no|yes|minimize|minimise|maximize|maximise|restore".split("|"))  # lead nowhere new
+FURNITURE = set("line up|line down|column left|column right|page up|page down|page left|page right|system|minimize|minimise|"
+                "maximize|maximise|restore|close|open menu|scroll up|scroll down".split("|"))  # in every window
 LEARN = {"Button", "MenuItem", "Tab", "CheckBox", "Radio", "ComboBox", "SplitButton"}  # never lists, text or links
 SHORTCUT = re.compile(r"((ctrl|alt|shift)\+)*(ctrl|alt)\+(shift\+)?\w$|f([1-9]|1[0-2])$")
 # Never learned from: web pages, and the apps with people's names on their buttons.
@@ -1524,7 +1554,7 @@ def app_key(win):
 def ordinary(name):
     """A button's own name, not something of the user's, like a file, an address or a number."""
     name = name.split("\t")[0].strip()
-    return 1 < len(name) <= 40 and len(name.split()) <= 5 and re.search(r"[^\W\d_]", name) and not re.search(
+    return plain(name) not in FURNITURE and 1 < len(name) <= 40 and len(name.split()) <= 5 and re.search(r"[^\W\d_]", name) and not re.search(
         r"[@\\/]|\d{3}|\.\w{2,4}\b|https?:", name)
 
 
@@ -2413,6 +2443,25 @@ class PC:
             return False
         return self.alike(box, was[:3], (now, l, t))
 
+    def says(self, hwnd, words, check=lambda: None):
+        """Does it still say just this, on its own and close up? Behind a game's button the picture may never stop moving,
+        and this is much quicker than reading the whole window again."""
+        from PIL import Image
+        l, t, r, b = words.rect
+        tall = b - t
+        box = overlap((l - tall, t - tall // 2, r + tall, b + tall // 2), self.client(hwnd))
+        if not self.reader or time.time() < self.rest or not box or any(overlap(box, p) for p in self.over(hwnd)):
+            return False
+        l, t, r, b = box
+        try:
+            img, k = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}), 3 if tall < 24 else 2
+            found = lines_of(self.recognise(img.resize((img.width * k, img.height * k), Image.BICUBIC), check), k, l, t)
+        except Refused:
+            raise
+        except Exception:
+            return False
+        return len(found) == 1 and fold(found[0].name) == fold(words.name)
+
     @staticmethod
     def alike(box, *pictures):
         """Is this place alike in both pictures, each (picture, left, top)?"""
@@ -2429,13 +2478,17 @@ class PC:
             concurrent.futures.wait([job], 0.02)
         return job.result()
 
-    def words(self, hwnd, fresh=True, check=lambda: None):
+    def words(self, hwnd, fresh=True, check=lambda: None, want=""):
         """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
-        tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
+        tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do. The second look is left out if
+        the first has found `want`."""
         from PIL import Image, ImageDraw, ImageOps
         if time.time() < self.rest:
             return None
         was = self.read.get(hwnd)
+        part = False
+        if was and was[5] and not (want and any(plain(i.name) == want for i in was[3])):
+            was, fresh = None, True  # that was only half a look
         if was and not fresh and time.time() < was[4]:
             return list(was[3])
         time.sleep(min(0.2, max(0, self.moved + 0.2 - time.time())))  # or it could be a picture of the window before
@@ -2448,21 +2501,25 @@ class PC:
             for p in self.over(hwnd):  # never read another window
                 ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
             if was and was[1:3] == (l, t) and was[0].size == img.size and was[0].tobytes() == img.tobytes():
-                found = was[3]
+                found, part = was[3], was[5]
             else:  # small letters read better bigger
                 k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
                 size = max(1, int(img.width * k)), max(1, int(img.height * k))
                 found = lines_of(self.recognise(img.resize(size, Image.BICUBIC), check), k, l, t)
                 clear = lambda i: not any(overlap(i.rect, f.rect) for f in found)  # noqa: E731
                 when, extra = self.second.get(hwnd, (0, []))
-                if fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
+                top = min((i.rect[1] for i in found), default=0)
+                part = bool(want) and any(plain(i.name) == want and i.rect[1] > top for i in found)  # (not a heading)
+                if part:
+                    extra = []
+                elif fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
                     # Light letters on something busy are often missed, so look again with only what's bright.
                     bright = ImageOps.invert(img.convert("L").point(lambda v: max(0, v - 120) * 2)).resize(size, Image.BICUBIC)
                     extra, when = lines_of(self.recognise(bright, check), k, l, t), time.time()
                 else:  # what that found last time, where it still looks the same
                     extra = [i for i in extra if self.alike(i.rect, was[:3], (img, l, t))]
                 extra = [i for i in extra if clear(i)]
-                self.second = {hwnd: (when, extra)}
+                self.second = {} if part else {hwnd: (when, extra)}
                 found = found + extra
         except Refused:  # they pressed Stop
             raise
@@ -2474,7 +2531,7 @@ class PC:
             return None
         self.unreadable, now = 0, time.time()
         self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
-        self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start))
+        self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start)), part
         return list(found)
 
     def close_up(self, hwnd, x, y, check=lambda: None):
@@ -2544,8 +2601,8 @@ class PC:
         m = self.area()
         return self._grab(m), m["left"], m["top"]
 
-    def area(self):
-        """The screen being worked on, in the form the screenshot library wants."""
+    def screen_box(self):
+        """The screen being worked on: left, top, right, bottom."""
         box = self.s.box
         if not box:
             every = screens()
@@ -2554,7 +2611,11 @@ class PC:
                 box = next((s for s in every if inside(s, (l + r) // 2, (t + b) // 2)), every[0])
             except Refused:  # nothing open: the main screen
                 box = every[0]
-        l, t, r, b = box
+        return box
+
+    def area(self):
+        """The same, in the form the screenshot library wants."""
+        l, t, r, b = self.screen_box()
         return {"left": l, "top": t, "width": r - l, "height": b - t}
 
     def _grab(self, box):
@@ -2563,9 +2624,20 @@ class PC:
         return Image.frombytes("RGB", g.size, g.bgra, "raw", "BGRX")
 
     def settle(self, limit=0.8):
-        """Wait until the screen stops changing, instead of a fixed pause."""
+        """Wait until the window stops changing, instead of a fixed pause."""
+        for _ in self.settling(limit):
+            time.sleep(0.04)
+
+    def settling(self, limit=0.8):
+        """The same in pieces, so another job's click can go in between."""
         from PIL import ImageChops, ImageStat
-        end, last, same, area = time.time() + limit, None, 0, self.area()
+        end, last, same = time.time() + limit, None, 0
+        try:  # only this window: a video playing in another one doesn't matter
+            box = overlap(self.rect(self.target().hwnd), self.screen_box())
+        except Refused:
+            box = None
+        l, t, r, b = box or self.screen_box()
+        area = {"left": l, "top": t, "width": r - l, "height": b - t} if r - l > 60 and b - t > 60 else self.area()
         while time.time() < end:
             try:
                 now = self._grab(area).resize((64, 36)).convert("L")
@@ -2577,7 +2649,7 @@ class PC:
             if same >= 2:
                 return
             last = now
-            time.sleep(0.04)
+            yield True
 
     # ----- acting -----
     def let_go(self, up):
@@ -5166,6 +5238,30 @@ def run_bar():
 STOPPED = "Stopped by the user. Do nothing more until they ask for something new."
 
 
+class Line:
+    """One thread that does things in turn. Like an interrupt, a job that's ready to click goes ahead of those only checking
+    whether something has appeared, but by no more than half a second, so they all get their go."""
+
+    def __init__(self):
+        self.waiting, self.count = queue.PriorityQueue(), itertools.count()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def submit(self, fn, *args, soon=True):
+        f = concurrent.futures.Future()
+        self.waiting.put((time.monotonic() + (0 if soon else 0.5), next(self.count), f, fn, args))
+        return f
+
+    def work(self):
+        while True:
+            *_, f, fn, args = self.waiting.get()
+            if f.set_running_or_notify_cancel():
+                try:
+                    f.set_result(fn(*args))
+                except BaseException as e:
+                    f.set_exception(e)
+            del f, fn, args  # (or it would keep the last one until the next arrives)
+
+
 class Call(concurrent.futures.Future):
     """One thing Claude has asked for, and how it ended."""
     count = itertools.count(1)
@@ -5184,7 +5280,7 @@ class Server:
 
     def __init__(self):
         self.s = Shared()
-        self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows UI work on one thread
+        self.pool = Line()  # Windows UI work on one thread
         self.hands = None
         self.stopped_at = self.last_call = 0.0
         self.told = False  # has Claude been told about the last stop?
@@ -5530,9 +5626,9 @@ class Server:
                 if before is c:  # already pushed aside itself, so it's still to be told about
                     self.left[job], before = c, None
             pieces = hands.pieces(name, args)
-            started = False
+            started = waiting = False
             while True:
-                over, out = self.pool.submit(self._call, self._piece, c, hands, pieces, started).result()
+                over, out = self.pool.submit(self._call, self._piece, c, hands, pieces, started, soon=not waiting).result()
                 if over:
                     if before and not before.done():  # it's waiting for its own go after this one
                         self.left[before.no] = before
@@ -5540,7 +5636,7 @@ class Server:
                         text = before.result()[0]
                         out = ["Before this: " + text.split("\n<screen>")[0] + "\nNow: " + out[0], *out[1:]]
                     return out
-                started = True
+                started, waiting = True, bool(out)
                 time.sleep(0.05 if out else 0)  # out: it's only waiting for something
         finally:
             hands.used = time.time()
