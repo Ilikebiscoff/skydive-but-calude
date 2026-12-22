@@ -1,88 +1,179 @@
-## do {"job": "game", "actions": [{"op": "click", "x": 355, "y": 475}]} 0.0-0.6s
-Done: nothing.
-Stopped at click: Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.
+## do_together {"jobs": [{"job": "weather", "actions": [{"op": "url", "url": "https://www.bing.com/search?q=weather+in+london"}, {"op": "wait", "name": "London", "seconds": 15}]}, {"job": "note", "actions": [{"op": "open", "name": "notepad"}, {"op": "key", "keys": "ctrl+n"}, {"op": "type", "text": "Call the dentis 0.0-4.1s
+Job weather: Done: opened https://www.bing.com/search?q=weather+in+london; found London.
 <screen>
-Window: Minecraft 1.21.4 (javaw.exe)
-It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
-[38] Words Search...
-[39] Words Mg survival
-[40] Words survival.
-[41] Words A:EIEI
-[64] Words Survival. Made, Wer•sian: 1121.4
-[60] Words Neu Norld
-[61] Words New World
-[45] Words 4:31
-[65] Words Survival Mode, Version: 1.ZiA
-[47] Words Selected World
-[58] Words Create Neu L40rld
-[48] Words Edit
-[50] Words fie—Create
-[51] Words Back
-[52] Words Select World
+Window: weather in london - Search - Profile 1 - Microsoft​ Edge (msedge.exe)
+[1] Button Minimize
+[2] Button Maximize
+[3] Button Close
+[4] Button Back
+[5] Button Refresh
+[6] Button View site information
+[7] Edit Address and search bar = 'https://www.bing.com/search?q=weather+in+london'
+[8] Button Add this page to favorites (Ctrl+D)
+[9] Button Favorites
+[10] Button Profile 1 Profile, Please sign in
+[11] Button Settings and more (Alt+F)
+[12] Button Chat
+[13] Text For quick access, place your favorites here on the favorites bar.
+[14] Link Manage favorites now
+[15] Document weather in london - Search = 'https://www.bing.com/search?q=weather+in+london'
+[16] Button Skip to content
+[17] Button Accessibility Feedback
+[18] Link Back to Bing search = 'https://www.bing.com/?FORM=Z9FD1'
+[19] Button Add images and create with AI
+[20] Text weather in london
+[21] Edit Enter your search here - Search suggestions will show as you type = 'weather in london'
+[22] Button Search using an image
+[23] Button Search
+[28] ListItem AI Mode
+[29] Link AI Mode = 'https://www.bing.com/copilotsearch?q=weather+in+london&FORM=CSSCOP'
+[30] ListItem All
+[31] Link All = 'https://www.bing.com/?scope=web&FORM=HDRSC1'
+[32] ListItem Web
+[33] Link Web = 'https://www.bing.com/search?q=weather+in+london&webscp=1&FORM=HDRWSC'
+[34] ListItem Images
+[35] Link Images = 'https://www.bing.com/images/search?q=weather+in+london&FORM=HDRSC3'
+[36] ListItem Videos
+[37] Link Videos = 'https://www.bing.com/videos/search?q=weather+in+london&FORM=HDRSC4'
+[38] ListItem Maps
+[39] Link Maps = 'https://www.bing.com/maps?q=weather+in+london&FORM=HDRSC6'
+[40] ListItem News
+[41] Link News = 'https://www.bing.com/news/search?q=weather+in+london&FORM=HDRSC7'
+[42] ListItem Shopping
+[43] Link Shopping = 'https://www.bing.com/shop/topics?q=weather+in+london&FORM=SHOPTB'
+[44] ListItem More
+[45] Button More
+[46] Text 4,970,000 results
+[47] ListItem London, England, United Kingdom08:39PMUpdated a few minutes agoVisibility6.2 miExcellentPressure30.0…
+[48] Text London, England, United Kingdom 08:39PM
+[49] Text Updated a few minutes ago
+[50] Tab Weather unit Fahrenheit
+[51] Tab Weather unit Celsius
+[52] Tab Today, High: 47° Low: 41°, Mostly sunny
+[53] Tab Wednesday 23, High: 53° Low: 49°, Partly sunny
+[54] Tab Thursday 24, High: 56° Low: 54°, Mostly cloudy
+[55] Tab Friday 25, High: 57° Low: 53°, Cloudy
+[56] Tab Saturday 26, High: 54° Low: 38°, Light rain showers
+[57] Tab Sunday 27, High: 48° Low: 46°, Partly sunny
+[58] Tab Monday 28, High: 50° Low: 46°, Mostly cloudy
+[59] Tab Tuesday 29, High: 50° Low: 40°, Mostly cloudy
+[60] Button Scroll right
+[61] Link Visibility 6.2 mi Excellent = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[62] Text Visibility
+[63] Link Pressure 30.05 in Rising = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[64] Text Pressure
+[65] Link AQI 23 Good = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[66] Text AQI
+[67] Link UV 0 Low = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[68] Text UV
+[69] Link Wind 5 mph Wind Speed 11 mph Wind Gust Force: 2 (Light Breeze) = 'https://www.msn.com/en-us/weather/maps/-/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetype=…'
+[70] Text Wind
+[71] Link Humidity 86% Humid 37° Dew point Normal = 'https://www.msn.com/en-us/weather/maps/-/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetype=…'
+[72] Text Humidity
+[73] Link Larger Map = 'https://www.msn.com/en-us/weather/maps/-/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetype=…'
+[74] Link Moon hours 01:48 PM Moonrise 06:35 AM Moonset = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[75] Text Moon hours
+[76] Link MSN Weather = 'https://www.msn.com/en-us/weather/forecast/in-?loc=eyJsIjoiTG9uZG9uIiwiciI6IiIsImMiOiJVbml0ZWQgS2luZ2RvbSIsIngiOiItMC4xMjc3IiwieSI6IjUxLjUwNzQifQ==&weadegreetyp…'
+[77] ListItem London weather today
+[78] Link London weather today = 'https://www.bing.com/copilotsearch?q=London+weather+today&form=CSSANS'
+[79] ListItem London 10-day forecast
+[80] Link London 10-day forecast = 'https://www.bing.com/copilotsearch?q=London+10-day+forecast&form=CSSANS'
+[81] ListItem London hourly weather updates
+[82] Link London hourly weather updates = 'https://www.bing.com/copilotsearch?q=London+hourly+weather+updates&form=CSSANS'
+[83] Text
+[24] Button Search tabs
+[25] Tab weather in london - Search
+[26] Button Close tab
+[27] Button New Tab
 </screen>
-Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
-[picture look_game_1.jpg]
-
-## do {"job": "game", "actions": [{"op": "click", "x": 355, "y": 475, "label": "Delete"}]} 3.0-24.3s
-Done: nothing.
-Stopped at click: The user declined this. Stop and ask what they want.
+Job note: Done: opened *Untitled - Notepad; pressed ctrl+n; typed 16 characters.
 <screen>
-Window: Minecraft 1.21.4 (javaw.exe)
-It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
-[69] Words Search..,
-[52] Words Select World
+Window: Notepad (notepad.exe)
+[19] Text Do you want to save changes to Untitled?
+[20] Button Save
+[21] Button Don't Save
+[22] Button Cancel
+[23] Button Close
 </screen>
-
-## _shell 4.5s second chat ready 21:11:55
-plain 0.7s 21:11:56 Done: opened *Untitled - Notepad. Stopped at type: The user has a question from Hands to answer first. Try again after that. <screen> Window: *Untitled - Notepad (notepad
-job 17.1s 21:12:13 Done: opened Calculator; clicked Clear; clicked 8; clicked Add; clicked 8; clicked Equals. <screen> Window: Calculator (win32calc.exe) [1] Text Running History [2] Text M
-
-
-## do {"job": "sum", "actions": [{"op": "open", "name": "calculator"}, {"op": "click", "names": ["Clear", "7", "Add", "7", "Equals"]}]} 7.0-25.1s
-Done: opened Calculator; clicked Clear; clicked 7; clicked Add; clicked 7; clicked Equals.
+Job sum: Done: opened Calculator; clicked Clear; clicked 1; clicked 2; clicked Multiply; clicked 1; clicked 2; clicked Equals.
 <screen>
 Window: Calculator (win32calc.exe)
-[1] Text Running History
-[2] Text Memory
-[3] Text Result = '14'
-[40] Text 14
-[5] Button Memory clear
-[6] Button Backspace
-[7] Button 7
-[8] Button 4
-[9] Button 1
-[10] Button 0
-[11] Button Memory recall
-[12] Button Clear entry
-[13] Button 8
-[14] Button 5
-[15] Button 2
-[16] Button Memory store
-[17] Button Clear
-[18] Button 9
-[19] Button 6
-[20] Button 3
-[21] Button Decimal separator
-[22] Button Memory add
-[23] Button Negate
-[24] Button Divide
-[25] Button Multiply
-[26] Button Subtract
-[27] Button Add
-[28] Button Memory subtract
-[29] Button Square root
-[30] Button Percentage
-[31] Button Reciprocal
-[32] Button Equals
-[33] MenuItem System
-[34] Button Minimize
-[35] Button Maximize
-[36] Button Close
-[37] MenuItem View
-[38] MenuItem Edit
-[39] MenuItem Help
+Changed since last time:
+[3] Text Result = '144'
+[41] Text 144
+Gone: [40]
+</screen>
+Job draw: Done: opened Paint.
+<screen>
+Window: Untitled - Paint (mspaint.exe)
+[1] Button Save
+[2] Button Undo
+[3] Button Redo
+[4] Button Customize Quick Access
+[5] Button File tab
+[6] Tab Home
+[7] Tab View
+[8] Button Minimize the Ribbon
+[9] Button Help
+[10] SplitButton Paste = 'Paste (Ctrl+V)'
+[11] SplitButton Paste
+[12] Button Cut
+[13] Button Copy
+[14] SplitButton Select = 'Selection'
+[15] SplitButton Select
+[16] Button Crop
+[17] Button Resize
+[18] SplitButton Rotate
+[19] Button Pencil
+[20] Button Fill with color
+[21] Button Text
+[22] Button Eraser
+[23] Button Color picker
+[24] Button Magnifier
+[25] SplitButton Brushes
+[26] Button Brushes
+[27] ListItem Line
+[28] ListItem Curve
+[29] ListItem Oval
+[30] ListItem Rectangle
+[31] ListItem Rounded rectangle
+[32] ListItem Polygon
+[33] ListItem Triangle
+[34] ListItem Right triangle
+[35] ListItem Diamond
+[36] ListItem Pentagon
+[37] ListItem Hexagon
+[38] ListItem Right arrow
+[39] ListItem Left arrow
+[40] ListItem Up arrow
+[41] ListItem Down arrow
+[42] ListItem Four-point star
+[43] ListItem Five-point star
+[44] ListItem Six-point star
+[45] ListItem Rounded rectangular callout
+[46] ListItem Oval callout
+[47] ListItem Cloud callout
+[48] Button Row up
+[49] Button Row down
+[50] Button Shapes
+[51] SplitButton Outline
+[52] SplitButton Fill
+[53] SplitButton Size
+[54] Button Color 1
+[55] Button Color 2
+[56] Button Edit colors
+[57] Text 100%
+[58] Button Zoom out
+[59] Slider Zoom slider = '100%'
+[60] Button Page left
+[61] Button Page right
+[62] Button Zoom in
+[63] Text 248, 274‏px
+[64] Text 1152 × 648‏px
+[65] MenuItem System
+[66] Button Minimize
+[67] Button Maximize
+[68] Button Close
 </screen>
 
-## _snap 14.0s taken
-
-## _answer 22.0s asked 'Let Claude click "Delete / O el.et.e / Oel.ete" in Minecraft 1.21.4?', answered no
+## _snap 11.0s taken
