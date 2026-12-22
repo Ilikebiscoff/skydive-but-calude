@@ -73,7 +73,6 @@ LIVE_QUIET = settings().get("live_quiet", 6)          # "While I talk": seconds 
 MAX_JOBS = 5                 # things Claude can do at the same time, each in its own window
 STEP_LIMIT = 100             # actions per request before it asks to carry on
 SHOT_WIDTH = 1280
-GLANCE_WIDTH = 800           # the smaller picture that comes with a result, when a window is only a picture
 MAX_ITEMS = 220
 SLOW_START = 30              # seconds an agent gives an app to open its window, while the others carry on
 LONGEST = (15, 45)           # the longest one `wait` can be, in seconds: without a name, and for a name
@@ -81,6 +80,7 @@ KEEP_UP = 4                  # seconds do_together waits for the rest once the f
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
+SECRET = re.compile(r"password|passcode|passphrase")
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
 
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
@@ -95,7 +95,7 @@ RISKY = re.compile(
     r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|(un)?install)\b", re.I)
 # The same words, as they come out when a picture is misread: see fold().
 RISKY_WORDS = ("delete erase buy pay purchase checkout subscribe transfer allow authorise authorize install uninstall "
-               "ordernow placeorder").split()
+               "ordernow placeorder placeyourorder emptyrecyclebin").split()
 GAME = re.compile(r"GLFW|LWJGL|Unity|Unreal|Valve|YYGameMaker")  # window classes with no names inside to look for
 GENERIC = re.compile(r"^\W*(yes|ok|okay|continue|confirm|next)\W*$", re.I)
 COMMANDS = re.compile(r"\b(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|wt)\b|"
@@ -399,7 +399,7 @@ class Hands:
         self.ids, self.next_id = {}, 1
         self.items, self.lines, self.hwnd = {}, {}, None
         self.dirty = True
-        self.shot = None  # (left, top, scale)
+        self.shot = None  # (left, top, scale, width, height)
         self.more, self.seen = 0, None
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
@@ -495,14 +495,15 @@ class Hands:
                 self.pc.come_forward()
             except Refused:
                 pass
-        words = self.pc.words(win.hwnd, self.dirty)
+        words = self.pc.words(win.hwnd, self.dirty, self.check_stop)
         self.blind = "" if words is not None else self.blind
         return words
 
     def hopeless(self, want, win):
         """Is waiting for this name a waste of time? In a picture that can't be read, only a new window or title could
         bring it, so give up unless it sounds like one."""
-        return self.blind_since and time.time() - self.blind_since > 4 and want.split()[0] not in win.title.lower()
+        return GAME.match(win.cls) and self.blind_since and time.time() - self.blind_since > 4 and \
+            want.split()[0] not in win.title.lower()
 
     def missing(self, name):
         why = f" {self.blind}: use x and y from a picture of it, not names." if self.drawn and self.blind else ""
@@ -519,7 +520,7 @@ class Hands:
         return best and best[1]
 
     def glance(self):
-        """A small picture to go with the result when the window is only a picture, so Claude needn't ask for one.
+        """A picture to go with the result when the window is only a picture, so Claude needn't ask for one.
         (what to say about it, the picture), or nothing."""
         if not self.drawn:
             return []
@@ -527,16 +528,18 @@ class Hands:
             if self.job and not self.s.apart:  # its window may be behind another job's
                 if time.time() - self.s.last_user < 0.8:
                     return []
+                if not self.pc.may_show(self.hwnd):
+                    return []  # the user is looking at something else
                 if self.pc.come_forward():
                     time.sleep(0.2)
                     self.pc.settle()
-            size, picture = self.capture(False, GLANCE_WIDTH, 70)
+            size, picture = self.capture(False, self.pc.over(self.hwnd), 60)
         except Refused as e:
             return [f"(No picture: {e})"]
         except Exception as e:
             log(f"glance: {type(e).__name__}: {e}")
             return []
-        return [f"Here's a picture of it, {size}. x and y from it work in do and show, so there's no need for look.", picture]
+        return [f"Here's a picture of it, {size}. x and y in do and show now go by this one, so there's no need for look.", picture]
 
     def only(self, word):
         """Just the things whose name or value has this in it."""
@@ -596,14 +599,14 @@ class Hands:
         else:
             want = plain(a.get("name") or "")
             same = [i for i in self.items.values() if want and plain(i.name) == want]
-            it = same[0] if len(same) == 1 else None
+            it = same[0] if len(same) == 1 and not self.drawn else None
         return it and self.pc.again(it)
 
     def seek(self, want, word, loose):
         """The best match on screen now. Whole words only, so "Play" never means "Delete playlist"."""
         best, words = None, [i for i in self.items.values() if i.kind == "Words"]
         heading = min(words, key=lambda i: i.rect[1], default=None)
-        for it in self.items.values():
+        for it in words if self.drawn else self.items.values():
             have = plain(it.name)
             score = 2 if have == want else 1 if word.search(have) else 0
             if not score or (score == 1 and not loose):
@@ -615,7 +618,10 @@ class Hands:
         if not best and loose and words:  # a letter may have been misread, but only if that leaves no doubt
             near = [i for i in words if misread(want, plain(i.name))]
             near = [i for i in near if i is not heading] or near
-            return near[0] if len(near) == 1 else None
+            if near:
+                return near[0] if len(near) == 1 else None
+        if not best and loose and self.drawn:  # the window's own buttons come last: a game can have its own "Close"
+            return next((i for i in self.items.values() if i.kind != "Words" and plain(i.name) == want), None)
         return best and best[1]
 
     def aim(self, a):
@@ -653,7 +659,9 @@ class Hands:
         if a.get("x") is not None and a.get("y") is not None:
             if not self.shot:
                 raise Refused("Positions only work after look.")
-            left, top, scale = self.shot
+            left, top, scale, w, h = self.shot
+            if not (0 <= a["x"] <= w and 0 <= a["y"] <= h):
+                raise Refused(f"That's outside the last picture, which was {w}x{h}.")
             return None, (round(left + a["x"] * scale), round(top + a["y"] * scale))
         raise Refused("Say what to click: an id, a name, or x and y.")
 
@@ -693,10 +701,10 @@ class Hands:
         if exe == "applicationframehost.exe" and title.strip().lower() == "settings":
             raise Refused("Controlling Windows Settings is blocked.")
 
-    def confirm(self, question):
+    def confirm(self, question, noted=None):
         self.tell("Asking you first")
         ok = self.pc.ask(question)
-        self.log(f"ASKED {question!r} -> {'yes' if ok else 'no'}")
+        self.log(f"ASKED {noted or question!r} -> {'yes' if ok else 'no'}")
         self.s.last_user = 0
         if not ok:
             raise Refused("The user declined this. Stop and ask what they want.")
@@ -708,7 +716,7 @@ class Hands:
             return False  # a headline that mentions "buy" or "install", not a control
         if RISKY.search(name) or kind == "Words" and sounds_risky(name):
             return True
-        if not GENERIC.match(name):
+        if not GENERIC.match(name) and not (kind == "Words" and fold(name) in GENERIC_WORDS):
             return False
         # A plain "Yes" or "OK": what is the box asking?
         asking = [i.name for i in self.items.values() if i.kind == "Text"] if win.cls == "#32770" else []
@@ -723,9 +731,27 @@ class Hands:
         return bool(PROGRAM.search(name.strip()) or PROGRAM.search(self.pc.real_name(win.hwnd, name)))
 
     def secret(self, f, win):
-        """Is this a password field? In a picture, all there is to go by is what it said where Claude clicked."""
-        return f and f.password or self.drawn and win.hwnd == self.hwnd and re.search(
-            r"password|passcode|passphrase", fold(self.clicked))
+        """Is this a password field? In a picture, all there is to go by is what it says around where Claude clicked."""
+        return f and f.password or self.drawn and win.hwnd == self.hwnd and SECRET.search(fold(self.clicked))
+
+    def unsure(self, win):
+        """Might this window be a picture, where only its words say what a click or key would do?"""
+        return self.hwnd != win.hwnd or self.drawn or GAME.match(win.cls)
+
+    def labels(self, x, y):
+        """What a box at this place in a picture could be for: the words it was clicked on, or any above or left of it."""
+        found = []
+        for i in self.items.values():
+            l, t, r, b = i.rect
+            tall = b - t
+            if i.kind != "Words":
+                continue
+            if inside(i.rect, x, y):
+                return i.name
+            if 0 <= y - b <= 4 * tall and l - 2 * tall <= x <= r + 20 * tall or (
+                    t - tall <= y <= b + tall and 0 <= x - r <= 20 * tall):
+                found.append(i.name)
+        return " / ".join(found)
 
     # ----- showing what each job is doing -----
     def log(self, msg):
@@ -833,7 +859,7 @@ class Hands:
         yield from self.pc.opening_url(url)
         return f"opened {url[:80]}"
 
-    def op_click(self, a):
+    def op_click(self, a, tries=3):
         self.aim(a)
         win = self.pc.front()
         it, (x, y) = self.locate(a)
@@ -844,19 +870,23 @@ class Hands:
         under = self.pc.at(x, y)  # what's really there, in case something covers it
         self.guard(under.exe if under and under.exe else win.exe, win.title)
         says = it if it and it.kind == "Words" else None
-        if it is None and (self.drawn and self.hwnd == win.hwnd or GAME.match(win.cls)):
+        if it is None and self.unsure(win):
+            self.dirty = True
             self.scan()  # a place in a picture: what does it say there now?
-            says = self.nearby(x, y)
+            says = self.nearby(x, y) if self.drawn else None
         drawn = self.drawn and self.hwnd == win.hwnd
         there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
+        # What a picture says is only for the question. The log and the reply go by what Claude called it.
+        called = (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
         why = any(self.risky(i.name, win, i.kind) for i in there)
         if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
             why = why or self.risky(a["name"], win, "Words")
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
         if why:
-            self.confirm(f'Let Claude click "{clean(" / ".join(names))}" in {win.title[:60]}?')
+            self.confirm(f'Let Claude click "{clean(" / ".join(names))}" in {win.title[:60]}?',
+                         says and f"to click {called}")
             if not self.s.apart:
                 self.pc.focus(win.hwnd)
             self.dirty = True
@@ -869,13 +899,21 @@ class Hands:
                 if not now or fold(now.name) != fold(says.name):
                     raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
-        self.tell(f"Clicking {names[0]}" if names else "Clicking", (x, y))
-        self.clicked = says.name if says else ""
+        if says and not self.pc.still(win.hwnd, says.rect):  # it has changed since it was read
+            self.dirty = True
+            self.scan()
+            now = self.nearby(x, y)
+            if not now or fold(now.name) != fold(says.name):  # so start again, with all the rules
+                if not tries:
+                    raise Refused("The picture keeps changing. Look at it again.")
+                return self.op_click(a, tries - 1)
+        self.tell(f"Clicking {called}", (x, y))
+        self.clicked = self.labels(x, y) if drawn else ""
         self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
                       bool(a.get("real")), self.check_stop, HOLD if drawn else 0)
         if drawn:
             self.pc.moved = time.time()  # give it a moment to draw what comes next, before reading that
-        return f"clicked {clean(names[0]) if names else 'that spot'}"
+        return f"clicked {called}"
 
     def op_type(self, a):
         text = a.get("text") or ""
@@ -914,6 +952,12 @@ class Hands:
         if "win" in mods and key not in SAFE_WIN:
             raise Refused("That Windows shortcut is blocked. Use open for apps.")
         f = self.pc.focused()
+        if key in ("enter", "space", "tab") and not (f and f.kind in TYPING) and self.unsure(win):
+            self.dirty = True
+            self.scan()
+        said = [i.name for i in self.items.values() if i.kind == "Words"] if self.drawn and self.hwnd == win.hwnd else []
+        if key == "tab" and any(SECRET.search(fold(n)) for n in said):
+            self.clicked = "password"  # it may be in that box now, so no typing until a click says otherwise
         if len(key) == 1 and self.secret(f, win):
             raise Refused("That's a password field. The user has to type it.")
         if self.s.apart and key in ("enter", "space") and not (f and f.kind in TYPING):
@@ -927,7 +971,7 @@ class Hands:
             default = "ok" if key == "enter" and win.cls == "#32770" else ""
             if default and not self.items:
                 self.scan()
-            if self.risky(name, win) or self.risky(default, win) or (
+            if self.risky(name, win) or self.risky(default, win) or any(map(sounds_risky, said)) or (
                     key == "enter" and self.runs_code(name, win)):
                 self.confirm(f"Let Claude press {key} in {win.title[:60]}? "
                              "It could spend money, delete something or grant access.")
@@ -1068,11 +1112,14 @@ class Hands:
         size, picture = self.capture(args.get("whole"))
         return [f"Screenshot, {size}. x and y from it work in do and show.", picture]
 
-    def capture(self, whole=False, width=SHOT_WIDTH, quality=75):
-        """A picture of the window, or the whole screen: (its size, the JPEG)."""
+    def capture(self, whole=False, hide=(), quality=75):
+        """A picture of the window, or the whole screen, without what's in `hide`: (its size, the JPEG). Every picture
+        has the same scale, or an x and y from the one before would land somewhere else."""
         if self.pc.visible() & NO_LOOK:
             raise Refused("A password app is on screen. Ask the user to close it.")
         img, left, top = self.pc.shot()
+        for l, t, r, b in hide:
+            img.paste((0, 0, 0), (max(l - left, 0), max(t - top, 0), max(r - left, 0), max(b - top, 0)))
         if not whole:  # just the window: a smaller picture costs less to look at
             try:
                 l, t, r, b = self.pc.rect(self.pc.target().hwnd)
@@ -1082,9 +1129,9 @@ class Hands:
             r, b = min(r - left, img.width), min(b - top, img.height)
             if r - l > 100 and b - t > 100:
                 img, left, top = img.crop((l, t, r, b)), left + l, top + t
-        w = min(width, img.width)
+        w = min(SHOT_WIDTH, img.width)
         small = img.resize((w, round(img.height * w / img.width)))
-        self.shot = (left, top, img.width / w)
+        self.shot = (left, top, img.width / w, small.width, small.height)
         buf = io.BytesIO()
         small.save(buf, "JPEG", quality=quality)
         return f"{small.width}x{small.height}", buf.getvalue()
@@ -1143,7 +1190,7 @@ class Instant(Hands):
     def tell(self, text, spot=None, busy=True):
         pass  # the cursors belong to Claude
 
-    def confirm(self, question):
+    def confirm(self, question, noted=None):
         raise Refused("That needs asking about first.")
 
     def go(self, a):
@@ -1202,10 +1249,20 @@ def fold(text):
     return re.sub(r"[\W_]", "", text.lower().replace("rn", "m").replace("vv", "w").translate(ALIKE))
 
 
+GENERIC_WORDS = {fold(w) for w in "yes ok okay continue confirm next".split()}
+SHORT_RISKY = [fold(w) for w in "erase buy pay transfer allow authorise authorize install".split()]
+LONG_RISKY = [fold(w) for w in "delete purchase checkout subscribe uninstall".split()]
+HARMLESS = {fold(w) for w in "s d r rs er ers ed ing ment ments load loads day days roll pal able "
+                                  "ance ances ation ations red ring".split()}  # "installed", "PayPal"
+
+
 def misread(want, have):
     """Could these words, read from a picture, be the ones asked for? At most one wrong letter, in a long word, and
     never a different number or anything risky."""
-    if sounds_risky(want) != sounds_risky(have) or not fold(want):
+    def numbers(s):  # "5ing1e" is only a misread word, but in "world 5", "x2" and "volume +" it matters
+        ends = [w if len(re.findall("[a-z]", w)) < 2 else re.search("[^a-z]*$", w)[0] for w in s.split()]
+        return [e for w, e in zip(s.split(), ends) if re.search(r"[\d+-]", e) and (e == w or e not in "01")]  # ("cance1")
+    if sounds_risky(want) != sounds_risky(have) or numbers(want) != numbers(have) or not fold(want):
         return False
     if fold(want) == fold(have):
         return True
@@ -1213,7 +1270,13 @@ def misread(want, have):
     if len(a) != len(b) or re.search(r"\d", want + have):
         return False
     wrong = [(x, y) for x, y in zip(a, b) if x != y]
-    return len(wrong) == 1 and len(wrong[0][0]) > 5 and one_off(*wrong[0])
+    if len(wrong) != 1 or len(wrong[0][0]) < 6 or not one_off(*wrong[0]):
+        return False
+    a, b = sorted(wrong[0], key=len)  # and it's a likely slip, not another word, like "attach" and "attack"
+    n = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), len(a))
+    if len(a) == len(b):
+        return {a[n], b[n]} in ({"c", "e"}, {"c", "o"}, {"e", "o"}, {"l", "j"}, {"h", "n"}, {"u", "y"})
+    return n > 0 and not (n == len(a) and b[n] in "sd")
 
 
 def one_off(a, b):
@@ -1224,11 +1287,19 @@ def one_off(a, b):
 
 
 def sounds_risky(name):
-    """RISKY, for words read from a picture, where "Delete" may come out as "De1ete" or "Dele te"."""
-    if RISKY.search(name):
+    """RISKY, for words read from a picture, where "Delete" may come out as "De1ete", "Dele te" or "DeleteWorld"."""
+    joined = re.sub(r"(?<!\S)\w(?: \w)+(?!\S)", lambda m: m[0].replace(" ", ""), name)  # "D e l e t e"
+    if RISKY.search(name) or RISKY.search(joined):
         return True
-    words = [w.strip("!?|'\"*-") for w in re.findall(r"[^\s,.;:/()]+", name.lower())]
-    for w in words + [a + b for a, b in zip(words, words[1:])]:
+    whole = [w.strip("!?|'\"*-") for w in re.findall(r"[^\s,.;:/()]+", joined)]
+    for w in whole:  # run together
+        parts = [fold(x) for x in re.split(r"(?<=[a-z])(?=[A-Z])", w)]
+        if len(parts) > 1 and parts[-1] in SHORT_RISKY or any(
+                fold(w).startswith(r) and fold(w)[len(r):] not in HARMLESS | {""} for r in LONG_RISKY + SHORT_RISKY) or any(
+                fold(w).endswith(r) and fold(w) != r for r in LONG_RISKY):
+            return True
+    words = [x.lower() for w in whole for x in re.split(r"(?<=[a-z])(?=[A-Z])", w) if x]
+    for w in words + ["".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)]:
         if (w not in words or w not in RISKY_WORDS) and any(fold(w) == fold(r) or len(r) > 5 and len(fold(w)) == len(fold(r))
                                         and one_off(fold(w), fold(r)) for r in RISKY_WORDS):
             return True  # (spelled right, it was RISKY that let it through, like "don't allow")
@@ -1390,7 +1461,9 @@ class PC:
         self.UIA = None
         self.apps = None
         self.reader, self.unreadable = None, 0  # reads words in pictures: see learn_to_read
-        self.read = {}                 # what it read last: {window: (the picture's hash, the words, when to look again)}
+        self.eyes, self.rest = None, 0.0  # the thread it reads on, and when to try again after it keeps failing
+        self.read = {}                 # what it read last: {window: (picture, left, top, the words, when to look again)}
+        self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
         self.flat, self.failed = {}, False  # windows with nothing to list: {window: (where and what, found, until when)}
         self.moved = 0.0               # when a window last came forward, because it takes a moment to be drawn
@@ -1908,10 +1981,14 @@ class PC:
     def learn_to_read(self):
         """Get Windows' own OCR ready. Without it, pictures just can't be read. (Only the server does this: it
         comes with an old copy of a file that the speech model needs a newer one of.)"""
-        try:
-            self.reader = Reader()
+        def learn():
             from PIL import Image
-            self.reader(Image.new("RGB", (200, 60)))  # the first go is slow, so not while the user waits
+            reader = Reader()
+            reader(Image.new("RGB", (200, 60)))  # the first go is slow, so not while the user waits
+            return reader
+        try:  # on a thread of its own, so if Windows hangs in there, nothing else does
+            self.eyes = concurrent.futures.ThreadPoolExecutor(1)
+            self.reader = self.eyes.submit(learn).result(8)
         except Exception as e:
             self.reader = None
             log(f"can't read words in pictures: {type(e).__name__}: {str(e)[:120]}")
@@ -1951,14 +2028,42 @@ class PC:
         l, t, r, b = self.client(hwnd)
         return sum((p[2] - p[0]) * (p[3] - p[1]) for p in self.over(hwnd)) > 0.1 * (r - l) * (b - t)
 
-    def words(self, hwnd, fresh=True):
+    def may_show(self, hwnd):
+        """Can this job's window come forward without covering what the user is looking at?"""
+        front = self.u.GetForegroundWindow()
+        return front in self.taken or self.belongs(front, hwnd)
+
+    def still(self, hwnd, box):
+        """Does this part of a picture look just as it did when it was read?"""
+        was = self.read.get(hwnd)
+        l, t, r, b = box
+        if not was or r <= l or b <= t:
+            return False
+        try:
+            now = self._grab({"left": l, "top": t, "width": r - l, "height": b - t})
+        except Exception:
+            return False
+        return now.tobytes() == was[0].crop((l - was[1], t - was[2], r - was[1], b - was[2])).tobytes()
+
+    def recognise(self, img, check):
+        job, end = self.eyes.submit(self.reader, img), time.time() + 4
+        while not job.done():
+            check()
+            if time.time() > end:
+                job.cancel()
+                raise OSError("it took too long")
+            concurrent.futures.wait([job], 0.02)
+        return job.result()
+
+    def words(self, hwnd, fresh=True, check=lambda: None):
         """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
         tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
-        import hashlib
         from PIL import Image, ImageDraw
+        if time.time() < self.rest:
+            return None
         was = self.read.get(hwnd)
-        if was and not fresh and time.time() < was[2]:
-            return list(was[1])
+        if was and not fresh and time.time() < was[4]:
+            return list(was[3])
         time.sleep(min(0.2, max(0, self.moved + 0.2 - time.time())))  # or it could be a picture of the window before
         start = time.time()
         try:
@@ -1968,22 +2073,23 @@ class PC:
             img = self._grab({"left": l, "top": t, "width": r - l, "height": b - t})
             for p in self.over(hwnd):  # never read another window
                 ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
-            mark = hashlib.blake2b(img.tobytes()).digest(), l, t
-            if was and was[0] == mark:
-                found = was[1]
+            if was and was[1:3] == (l, t) and was[0].size == img.size and was[0].tobytes() == img.tobytes():
+                found = was[3]
             else:  # small letters read better bigger
                 k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
                 size = max(1, int(img.width * k)), max(1, int(img.height * k))
-                found = lines_of(self.reader(img.resize(size, Image.BICUBIC)), k, l, t)
+                found = lines_of(self.recognise(img.resize(size, Image.BICUBIC), check), k, l, t)
+        except Refused:  # they pressed Stop
+            raise
         except Exception as e:
             self.unreadable += 1
             log(f"reading a picture: {type(e).__name__}: {str(e)[:120]}")
-            if self.unreadable > 2:  # it isn't going to work
-                self.reader = None
+            if self.unreadable > 2:  # the PC may be locked, or it may not work at all: don't keep trying
+                self.rest = time.time() + 30
             return None
         self.unreadable, now = 0, time.time()
         self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
-        self.read[hwnd] = mark, found, now + max(0.4, 2 * (now - start))
+        self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start))
         return list(found)
 
     def again(self, it):
@@ -2065,6 +2171,16 @@ class PC:
             time.sleep(0.04)
 
     # ----- acting -----
+    def let_go(self, up):
+        """Let go of a mouse button, whatever it takes: one left held down would drag things about."""
+        for n in range(10):
+            try:
+                return self.send([self.mev(up)])
+            except Refused:
+                if n == 9:
+                    raise
+                time.sleep(0.05)
+
     def mouse(self, x, y, button, double, slow, check, hold=0):
         left, top = self.u.GetSystemMetrics(76), self.u.GetSystemMetrics(77)
         w, h = self.u.GetSystemMetrics(78), self.u.GetSystemMetrics(79)
@@ -2086,9 +2202,12 @@ class PC:
         down, up = (0x0008, 0x0010) if button == "right" else (0x0002, 0x0004)
         for _ in range(2 if double else 1):
             if hold:
-                self.send([self.mev(down)])
-                time.sleep(hold)
-                self.send([self.mev(up)])
+                with self.clicking:
+                    self.send([self.mev(down)])
+                    try:
+                        time.sleep(hold)
+                    finally:
+                        self.let_go(up)
             else:
                 self.send([self.mev(down), self.mev(up)])
             time.sleep(0.03)
@@ -2209,9 +2328,10 @@ class PC:
         self.u.PostMessageW(target, 0x200, 0, at)
         time.sleep(hold)
         for n in range(2 if double else 1):
-            self.u.PostMessageW(target, down + 2 if n else down, held, at)
-            time.sleep(hold)
-            self.u.PostMessageW(target, up, 0, at)
+            with self.clicking:
+                self.u.PostMessageW(target, down + 2 if n else down, held, at)
+                time.sleep(hold)
+                self.u.PostMessageW(target, up, 0, at)
         time.sleep(0.05)
         return None
 
@@ -2741,6 +2861,8 @@ REFERS = re.compile(r"\bit\b(?!(['’]s| is| will)\b)|\b(them|there|these|those|
                     r"\bthat\W*$|\bthe (same|first|second|third|last|top|next)\b|\bthe \w+est\W*$")
 VAGUE = re.compile(r"^(the|a|an|some|any)? ?(\w+est |new )?(videos?|songs?|results?|links?|pages?)$")  # "play a video"
 IN_ORDER = re.compile(r"\b(one at a time|one by one|one after the other|if|unless|until|when|(?<!at )once|whenever|before)\b")
+USES = re.compile(r"\b(paste|record|stream|screenshot|copy) (it|this|that|them)\b")  # what the other steps were for
+IN_THERE = re.compile(r"\b(in|on|from|into) (the|my|this|that) ")  # "in the voice channel": of the app before
 TOGETHER = re.compile(r"\b(at the same time|simultaneously|in parallel|meanwhile)\b")
 LEAD_IN = re.compile(r"^\W*((um|uh|er|okay|ok|hey|hi|so|now|please|claude|just|and|then|also|plus|to|maybe|first|next|finally|"
                      r"after that|at the same time|meanwhile|(can|could|would|will) you|i('d| would)? (want|need|like)( you)?|i wanna|"
@@ -2762,7 +2884,7 @@ def several(said, apps=()):
     """Does this ask for two or more separate things, which could be done at the same time?"""
     said = re.sub(r"\b(mrs?|ms|dr|st)\.", r"\1", re.sub(r"\s+", " ", said).strip().lower())
     said = re.sub(r"\b(check|see|find out|tell me) (if|when)\b", r"\1 whether", said)
-    if IN_ORDER.search(said):
+    if IN_ORDER.search(said) or USES.search(said):
         return False
     known = KNOWN | {a.lower() for a in apps if len(a) > 2}
     names = re.compile(r"(?<![\w'’])(" + "|".join(map(re.escape, sorted(known, key=len, reverse=True))) + r")(?![\w'’])")
@@ -2777,6 +2899,17 @@ def several(said, apps=()):
         """Is this another thing, or the next step of the one before?"""
         prior, it = set(names.findall(before)), app(what)
         if not it and REFERS.search(" ".join(what.split()[:3]) if kind == "send" else what):
+            return False
+        if last == "play" and prior <= set(APP_KINDS) and kind == "open" and it in PLAYERS | BROWSING:
+            return False  # that's where it should play
+        if prior and re.match("go (to|on) ", clause) and prior & BROWSING:
+            return False
+        if kind == "open" and last and re.search(r"\bto (tell|send|show|write|share|let|ask|put)\b", what):
+            return False
+        if last and (not it or it in APP_KINDS) and kind in ("look", "play") and IN_THERE.search(what) and not re.search(
+                "weather|forecast|rain|temperature|news|headlines|traffic", what):
+            return False
+        if prior & CHATS and kind == "play" and re.search(r"\b(call|meeting|channel)\b", before):
             return False
         quiet = bool(prior) and prior <= QUIET  # nothing to play or look up in there
         if kind == "timer":
@@ -2798,9 +2931,12 @@ def several(said, apps=()):
                 return False
             return not any(it in p for p in prior) and not (it in WEBSITES and prior & BROWSING)
         if it and kind == "open":
+            if it in PLAYERS and prior & PLAYERS:  # "go on youtube and get some music on"
+                return False
             return it not in prior and not prior & {n.lower().removesuffix(" (website)") for n in APP_KINDS[it][1]}
         if VAGUE.match(what) and prior and not quiet or VAGUE.match(what) and last == "look":
             return False
+        what = re.sub(r"\b(about|called|named)\b.*", "", what)  # "the essay about music"
         return bool(MEDIA_WORDS.search(what) or re.match("watch|listen", clause)) and (quiet or not prior)
 
     found, starts, before, last, listing = 0, 0, "", "", False
@@ -4296,7 +4432,10 @@ def run_bar():
     if not Named("VoiceBar").create():  # already open
         return
     try:
-        Bar().root.mainloop()
+        bar = Bar()
+        bar.root.mainloop()
+        if bar.pc:
+            bar.pc.clicking.acquire(timeout=1)  # not while a mouse button is down
     except Exception:
         import traceback
         log(f"bar stopped:\n{traceback.format_exc()}")
@@ -4354,8 +4493,8 @@ class Server:
 
     def _ready(self):
         if self.hands is None:
-            from PIL import Image, ImageChops, ImageStat
-            assert ImageChops and ImageStat
+            from PIL import Image, ImageChops, ImageDraw, ImageStat
+            assert ImageChops and ImageDraw and ImageStat
             Image.init()
             self.hands = Hands(PC(self.s), self.s)
             self.hands.pc.learn_to_read()
@@ -4638,8 +4777,8 @@ class Server:
                     if before and not before.done():  # it's waiting for its own go after this one
                         self.left[before.no] = before
                     elif before:
-                        text, *picture = before.result()
-                        out = ["Before this: " + text.split("\n<screen>")[0] + "\nNow: " + out[0], *(out[1:] or picture)]
+                        text = before.result()[0]
+                        out = ["Before this: " + text.split("\n<screen>")[0] + "\nNow: " + out[0], *out[1:]]
                     return out
                 started = True
                 time.sleep(0.05 if out else 0)  # out: it's only waiting for something
@@ -4942,6 +5081,8 @@ def serve():
         return await run("use_screen", {"number": number})
 
     mcp.run()
+    if srv.hands:
+        srv.hands.pc.clicking.acquire(timeout=1)  # not while a mouse button is down
     os._exit(0)  # Claude has closed: don't wait for anything still running
 
 

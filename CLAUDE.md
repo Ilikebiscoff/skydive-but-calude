@@ -66,7 +66,9 @@ for slow jobs `KEEP_UP` seconds after the first is done: they're "still going", 
 **Pictures** (games): `Hands.picture()` means UI Automation finds nothing but the window's own buttons. Then `PC.words()` reads
 the window with Windows' OCR (`Reader`) into items of kind `Words`, which have no `el`. Other windows over it are blacked out
 first. Names may be misread: `misread()` allows one wrong letter, and `sounds_risky()` is `RISKY` for misread words, so change
-them together. Results that end in a picture bring a small one along (`glance()`), and clicks are held for `HOLD` seconds.
+them together. Just before a click, `PC.still()` checks those pixels haven't changed. Results that end in a picture bring one
+along (`glance()`), always at `look`'s scale so x and y mean the same, and clicks are held for `HOLD` seconds. OCR runs on a
+thread of its own (`PC.eyes`), so a hang there can't stop anything else.
 Only the server loads `Reader`: it brings an old `msvcp140.dll`, which could break the speech model in the pop-up. If OCR isn't
 there, everything works by `look`, x and y.
 

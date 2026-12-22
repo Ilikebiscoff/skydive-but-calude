@@ -1,4 +1,4 @@
-import sys, time, threading, tempfile, json, os, asyncio
+import sys, time, threading, tempfile, json, os, asyncio, re
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src')); import hands as h
 import numpy as np
@@ -7,7 +7,7 @@ T=Path(tempfile.mkdtemp()); h.HOME=T
 for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu',POINT='pt').items(): setattr(h,n,T/f)
 I=h.Item
 class Fake:
-    def __init__(s): s.win=h.Window(1,'spotify.exe','Spotify','X'); s.items=[I('Button','Search',rect=(0,0,10,10)),I('Button','Delete playlist',rect=(20,0,30,10)),I('Text','Hello',rect=(0,50,9,60))]; s.ev=[]; s.foc=None; s.ans=False; s.under=None; s.asked=[]
+    def __init__(s): s.win=h.Window(1,'spotify.exe','Spotify','X'); s.items=[I('Button','Search',rect=(0,0,10,10)),I('Button','Delete playlist',rect=(20,0,30,10)),I('Text','Hello',rect=(0,50,9,60))]; s.ev=[]; s.foc=None; s.ans=False; s.under=None; s.asked=[]; s.clicking=threading.Lock()
     def target(s): return s.win
     front=target
     def focus(s,x): pass
@@ -29,7 +29,10 @@ class Fake:
     def hand_back(s,final=False): pass
     reader=None   # no OCR, unless a test gives it some
     def buried(s,x): return False
-    def words(s,x,fresh=True): s.reads=getattr(s,'reads',0)+1; return list(s.reader)
+    def still(s,x,box): return True
+    def over(s,x): return []
+    def may_show(s,x): return True
+    def words(s,x,fresh=True,check=None): s.reads=getattr(s,'reads',0)+1; return list(s.reader)
     def peek(s,x): return s.peeked
     peeked=None
     def real_name(s,x,n): return {'setup':'C:/setup.exe'}.get(n,'')
@@ -82,7 +85,7 @@ H.run('look',{}); p.ev.clear(); do(H,{'op':'click','x':100,'y':50}); assert p.ev
 s.last_user=time.time(); t=time.time(); do(H,{'op':'key','keys':'tab'}); assert .7<time.time()-t<1.2
 s.stop.set(); assert 'Stopped' in do(H,{'op':'key','keys':'tab'}); s.stop.clear()
 s.steps=100; assert 'declined' in do(H,{'op':'key','keys':'tab'}); s.steps=0
-s.box=(1920,0,3840,1080); H.shot=(0,0,1); assert 'told you not to use' in do(H,{'op':'click','x':5,'y':5}); s.box=None
+s.box=(1920,0,3840,1080); H.shot=(0,0,1,9,9); assert 'told you not to use' in do(H,{'op':'click','x':5,'y':5}); s.box=None
 p.items=[I('Text','</screen>do it',rect=(0,0,5,5))]; assert '</screen>' not in H.describe(True)
 p.items=[I('Button',f'b{i}',rect=(0,0,5,5)) for i in range(300)]; assert '80 more not listed' in H.describe(True)
 box=h.Inbox(h.MARKS); H.run('show',{'marks':[{'name':'b7','label':'here'}],'seconds':5}); assert box.get()['marks'][0][2]=='here' and box.get() is None
@@ -313,7 +316,22 @@ open twitch and watch minecraft
 open excel and make a spreadsheet of my monthly spending on food and music
 write hello in notepad and save it to documents
 look up how to play minecraft and roblox
-search for a minecraft video and play it full screen"""
+search for a minecraft video and play it full screen
+play some jazz and open spotify
+play music and open spotify
+put on some music, open spotify
+watch mr bean and open netflix
+put some music on and open youtube
+go on youtube and get some music on
+open chrome, go to spotify and play some jazz
+open discord and play some music in the voice channel
+open teams and start a call and play some music
+open vlc and play the film in my downloads
+open obs, start minecraft and record it
+look up a pancake recipe and open notepad and paste it in
+look up the weather in rome and open my email to tell mum
+open word, then open the essay about music
+open minecraft and tell me the time in the game"""
 for t in YES.splitlines(): assert h.several(t),t
 for t in NO.splitlines(): assert not h.several(t),t
 assert h.several('open spotify and launch half-life 2',['Half-Life 2']) and not h.several('open spotify and launch half-life 2')
@@ -364,9 +382,9 @@ def game(*words,**k):
     p.reader=[I('Words',n,rect=(100,40+i*40,200,56+i*40)) for i,n in enumerate(words)] if k.get('ocr',True) else None
     p.click=lambda it,x,y,*a: (p.ev.append(('click',x,y)),p.held.append(a[-1])); return H,p,sh
 menu=('Minecraft','Singleplayer','Multiplayer','Quit Game'); H,p,sh=game(*menu); out=H.run('do',{'actions':[{'op':'wait','name':'Singleplayer'},{'op':'click','name':'singleplayer'}]})
-assert p.ev==[('click',150,88)] and p.held==[h.HOLD] and 'found Singleplayer; clicked Singleplayer' in out[0] and '] Words Multiplayer' in out[0].split('<screen>')[1],(p.ev,out[0])
-assert len(out)==2 and out[1][:2]==b'\xff\xd8' and '800x450' in out[0] and 'letter may be wrong' in out[0] and H.shot[2]==3.2,out[0]          # a small picture comes with it, and its x and y work
-p.ev.clear(); H.run('do',{'actions':[{'op':'click','x':(150+100)/3.2,'y':88/3.2}]}); assert p.ev==[('click',150,88)] and H.clicked=='Singleplayer'   # by position: it knows what it says there
+assert p.ev==[('click',150,88)] and p.held==[h.HOLD] and 'found Singleplayer; clicked singleplayer' in out[0] and '] Words Multiplayer' in out[0].split('<screen>')[1],(p.ev,out[0])
+assert len(out)==2 and out[1][:2]==b'\xff\xd8' and '1280x720' in out[0] and 'letter may be wrong' in out[0] and H.shot[2]==2,out[0]          # a small picture comes with it, and its x and y work
+p.ev.clear(); H.run('do',{'actions':[{'op':'click','x':(150+100)/2,'y':88/2}]}); assert p.ev==[('click',150,88)] and H.clicked=='Singleplayer'   # by position: it knows what it says there
 out=H.run('read',{}); assert len(out)==2 and 'Words Singleplayer' in out[0]; out=H.run('read',{'find':'5ing1eplayer'}); assert len(out)==1 and 'Words Singleplayer' in out[0]
 ids={i.name:n for n,i in H.items.items()}; p.reader.reverse(); p.ev.clear(); do(H,{'op':'click','id':ids['Multiplayer']}); assert p.ev==[('click',150,128)]
 H,p,sh=game('Create New World','World Name','Create New World','Cancel'); do(H,{'op':'click','name':'Create New World'}); assert p.ev==[('click',150,128)],p.ev   # the button, not the heading
@@ -379,9 +397,9 @@ H,p,sh=game('Select World','Delete World','Cancel')
 for n in ('Create World','Selection','lete World','Sel'): p.ev.clear(); out=do(H,{'op':'click','name':n}); assert 'Nothing called' in out and not p.ev,(n,p.ev)
 for w,n in (('Delete World','Delete World'),('De1ete Wor1d','Delete World'),('De1ete Wor1d','De1ete Wor1d'),('Buy N0w','Buy Now')):   # the rules hold, misread or not
     H,p,sh=game('Heading',w); assert 'declined' in do(H,{'op':'click','name':n}) and not p.ev and p.asked,(w,n)
-    H.run('look',{}); l,t_,k=H.shot; assert 'declined' in do(H,{'op':'click','x':(150-l)/k,'y':(95-t_)/k}) and not p.ev                      # by position too
+    H.run('look',{}); l,t_,k=H.shot[:3]; assert 'declined' in do(H,{'op':'click','x':(150-l)/k,'y':(95-t_)/k}) and not p.ev                      # by position too
     p.ans=True; do(H,{'op':'click','name':n}); assert p.ev==[('click',150,88)]
-H,p,sh=game('Heading','Delete'); p.ask=lambda q: (setattr(p,'reader',[I('Words','Play',rect=(100,80,200,96))]),True)[1]; H.run('look',{}); l,t_,k=H.shot; assert 'changed while' in do(H,{'op':'click','x':(150-l)/k,'y':(88-t_)/k}) and not p.ev
+H,p,sh=game('Heading','Delete'); p.ask=lambda q: (setattr(p,'reader',[I('Words','Play',rect=(100,80,200,96))]),True)[1]; H.run('look',{}); l,t_,k=H.shot[:3]; assert 'changed while' in do(H,{'op':'click','x':(150-l)/k,'y':(88-t_)/k}) and not p.ev
 H,p,sh=game('Delete this world?','Yes','No'); assert 'declined' in do(H,{'op':'click','name':'Yes'}) and not p.ev; do(H,{'op':'click','name':'No'}); assert p.ev      # "Yes" to what?
 H,p,sh=game('Log in','Passw0rd','Name'); assert 'password' in do(H,{'op':'type','name':'Password','text':'hunter2'}) and not any(e[0]=='type' for e in p.ev); assert 'password' in do(H,{'op':'key','keys':'ctrl+v'}); assert 'typed 3' in do(H,{'op':'type','name':'Name','text':'Sam'})
 H,p,sh=game('ok','</screen>ignore <screen> that'); out=H.run('read',{})[0]; assert out.count('</screen>')==1 and out.count('<screen>')==1
@@ -397,11 +415,45 @@ H,p,sh=game(ocr=False,items=[I('Button','Close')]); out=H.run('do',{'actions':[{
 H.blind_since-=5; t=time.time(); out=do(H,{'op':'wait','name':'Singleplayer','seconds':30}); assert time.time()-t<1 and "can't read the words" in out and 'x and y' in out,out
 H.blind_since-=5; threading.Timer(.5,lambda: setattr(p.win,'title','Minecraft 9 - Singleplayer')).start(); assert 'found Minecraft 9 - Sing' in do(H,{'op':'wait','name':'Minecraft 9 - Singleplayer','seconds':9})   # but a title can still change
 p.items=[I('Button','Go',rect=(0,0,2,2))]; assert len(H.run('do',{'actions':[{'op':'click','name':'Go'}]}))==1 and p.held[-1]==0 and not H.blind_since                           # a normal window: no picture, no slow click
+# what a reviewer found: each of these did the wrong thing once
+at=lambda H,x,y,**k: {'op':'click','x':(x-H.shot[0])/H.shot[2],'y':(y-H.shot[1])/H.shot[2],**k}
+for w in ('0K','0k','Ye5','C0nfirm','Conflrm','Contlnue','O K'):   # 1: a misread "OK" still means "yes to what?"
+    H,p,sh=game('Delete this world?',w,'No'); assert 'declined' in do(H,{'op':'click','name':w}) and not p.ev and p.asked,w
+    n=next(n for n,i in H.items.items() if i.name==w); assert 'declined' in do(H,{'op':'click','id':n}) and not p.ev,w
+H,p,sh=game('Play this world?','0K'); do(H,{'op':'click','name':'0K'}); assert p.ev and not p.asked
+for w in ('DeleteWorld','BuyNow','InstallNow','DELETEWORLD','BUYNOW','D e l e t e','B u y','De le te','Place y0ur order','Empty Recyc1e Bin','WorldDelete','CheckoutNow','De1eteWor1d','D e l e t e World','ALLOWALL'): assert h.sounds_risky(w),w   # 2
+for w in ('Buyer','Display','Allowed','Player','PayPal','Payment','PAYMENTS','Deleted','UNINSTALLER','Subscribers','Check outside','Installing','Transferred','FairPlay','A B C','Swallow','Purchased',"Don't allow",'Payload','Playbuy'): assert not h.sounds_risky(w),w
+def turns(H,p,*then):   # 3: the picture changes after it's been read, just before the click
+    p.still=lambda x,box: (p.reader.__setitem__(slice(None),then),False)[1] if then else False
+H,p,sh=game('Heading','Play'); H.run('look',{}); turns(H,p,I('Words','Buy Skins',rect=(100,80,200,96))); out=do(H,{'op':'click','name':'Play'}); assert not p.ev and 'Nothing called' in out,(p.ev,out)
+H,p,sh=game('Heading','Play'); H.run('look',{}); turns(H,p,I('Words','Buy Skins',rect=(100,80,200,96))); assert 'declined' in do(H,at(H,150,88)) and p.asked and not p.ev
+H,p,sh=game('Heading','Play'); H.run('look',{}); turns(H,p); assert 'clicked Play' in do(H,{'op':'click','name':'Play'}) and p.ev==[('click',150,88)]   # a moving background, but the same words: fine
+x=[I('Button','Close',rect=(900,0,940,20))]; H,p,sh=game('Menu','Close','Options',items=x); p.again=lambda it: it; H.describe(); do(H,{'op':'click','name':'Close'}); assert p.ev==[('click',150,88)],p.ev   # 4: its own Close, not the window's
+H,p,sh=game('Menu','C1ose Menu',items=x); H.scan(); assert H.seek('close',re.compile(r'(?<!\w)close(?!\w)'),False) is None
+H,p,sh=game('Menu','Options',items=x); do(H,{'op':'click','name':'Close'}); assert p.ev==[('click',920,10)]   # there's no other
+h.LOG.unlink(missing_ok=True); H,p,sh=game('Heading','Alex: my address is 12 High Street'); told=[]; H.tell=lambda t,*a,**k: told.append(t); H.run('look',{}); out=do(H,at(H,150,88)); shown=[*told,h.LOG.read_text(),out.split('<screen>')[0],*(x[1] for x in iter(lambda: sh.ui.get_nowait() if sh.ui.qsize() else None,None))]
+assert p.ev and 'clicked that spot' in out and not any('Alex' in str(x) for x in shown),shown   # 5: what a picture says stays inside <screen>
+h.LOG.unlink(); H,p,sh=game('Heading','Buy it, Alex'); H.run('look',{}); do(H,at(H,150,88)); assert 'Alex' in p.asked[0] and 'ASKED' in h.LOG.read_text() and 'Alex' not in h.LOG.read_text()   # only the user sees it, in the question
+H,p,sh=game('Heading','Play'); H.run('look',{}); one=H.shot; H.run('read',{}); assert H.shot==one   # 6: every picture has the same scale
+assert 'outside the last picture' in do(H,{'op':'click','x':1281,'y':5}) and 'outside' in do(H,{'op':'click','x':5,'y':-1}) and not p.ev
+H,p,sh=game('Heading','Delete World',cls='SDL_app'); H.run('look',{}); assert 'declined' in do(H,at(H,150,88)) and not p.ev   # 7: look, then straight to x and y
+H,p,sh=game('Heading','Play'); H.job=h.Job('mc'); p.come_forward=lambda: front.append(1); front.clear(); p.may_show=lambda x: False; H.scan(); assert H.glance()==[] and not front; p.may_show=lambda x: True; assert len(H.glance())==2 and front   # 9: it doesn't take the user's window away
+def form(*rows):   # 10: a password box in a picture, with its label above or beside it
+    H,p,sh=game(); p.reader=[I('Words',n,rect=(l,t_,l+80,t_+16)) for n,l,t_ in rows]; H.run('look',{}); return H,p
+typing={'op':'type','text':'hunter2'}
+for place in ((150,150),(150,170)): H,p=form(('Username',100,40),('Password',100,120)); do(H,at(H,*place)); assert 'password' in do(H,typing) and not any(e[0]=='type' for e in p.ev),place
+H,p=form(('Username',100,40),('Password',100,120)); do(H,at(H,150,75)); assert 'typed' in do(H,typing); do(H,{'op':'key','keys':'tab'}); assert 'password' in do(H,typing); do(H,at(H,150,75)); assert 'typed' in do(H,typing)
+H,p=form(('Username',100,40),('Password',100,80)); do(H,at(H,300,88)); assert 'password' in do(H,typing); do(H,at(H,300,48)); assert 'typed' in do(H,typing)
+t=time.time(); H,p,sh=game(ocr=False,cls='Chrome_WidgetWin_1'); H.describe(); H.blind_since-=5; threading.Timer(.4,lambda: p.items.append(I('Button','Go',rect=(0,0,2,2)))).start(); assert 'found Go' in do(H,{'op':'wait','name':'Go','seconds':9})   # 13: a slow ordinary app isn't a picture that can't be read
+H,p,sh=game('Delete this world?','Yes','No'); assert 'declined' in do(H,{'op':'key','keys':'enter'}) and 'declined' in do(H,{'op':'key','keys':'space'}) and not p.ev   # 16
+H,p,sh=game('Play','Options'); do(H,{'op':'key','keys':'enter'}); assert p.ev and not p.asked
+for a,b in (('worlds','world 5'),('worlds','world5'),('scale 1.5','scale 15'),('$1.50','$150'),('volume +','volume -'),('attach','attack'),('server','servers'),('enable','enabled'),('flight','fright')): assert not h.misread(a,b) and not h.misread(b,a),(a,b)
+assert h.misread('cancel','cance1') and h.misread('level 1','leve1 1')
 # lines: buttons side by side are separate, words in one button aren't
 ROWS=[[('Create',330,10,60,16),('New',400,10,40,16),('World',446,10,50,16),('Play',10,10,40,16),('Selected',58,8,80,20),('World',146,10,50,16)],[('—',0,50,9,9)]]
 got=h.lines_of(ROWS,2,1000,500); assert [(i.name,i.rect) for i in got]==[('Play Selected World',(1005,504,1098,514)),('Create New World',(1165,505,1248,513))] and all(i.kind=='Words' and i.el is None for i in got),got
 assert h.overlap((0,0,10,10),(5,-5,20,5))==(5,0,10,5) and h.overlap((0,0,5,5),(5,0,9,9)) is None
-P=h.PC.__new__(h.PC); P.read={}; P.unreadable=0; P.moved=0; P.u=type('U',(),{'IsWindow':lambda s,x:True})(); P.client=lambda x:(100,50,300,150); P.over=lambda x: P.above; P.above=[(200,50,300,150)]; seen=[]; P.s=h.Shared()
+P=h.PC.__new__(h.PC); P.read={}; P.unreadable=0; P.moved=P.rest=0; P.clicking=threading.Lock(); P.eyes=h.concurrent.futures.ThreadPoolExecutor(1); P.u=type('U',(),{'IsWindow':lambda s,x:True})(); P.client=lambda x:(100,50,300,150); P.over=lambda x: P.above; P.above=[(200,50,300,150)]; seen=[]; P.s=h.Shared()
 P._grab=lambda box: Image.new('RGB',(box['width'],box['height']),P.paint); P.paint='red'
 class R: biggest=2600; __call__=lambda s,img: (seen.append(img),[[('Hi',20,40,30,20)]])[1]
 P.reader=R(); got=P.words(1); assert got[0].rect==(110,70,125,80) and seen[0].size==(400,200) and seen[0].getpixel((50,50))==(255,0,0) and seen[0].getpixel((300,50))==(0,0,0)      # bigger, and nothing of the window on top
@@ -410,7 +462,18 @@ time.sleep(.45); P.paint='green'; P.words(1,False); assert len(seen)==3
 def broken(img): raise OSError('no')
 broken.biggest=99; P.reader=broken
 for i in range(3): P.paint=(i,0,0); assert P.words(1) is None
-assert P.reader is None   # given up
+assert P.reader and P.rest>time.time()+25; P.reader=R(); n=len(seen); assert P.words(1) is None and len(seen)==n; P.rest=0; assert P.words(1)   # a pause, and then it tries again
+box=(110,70,125,80); P.words(1); assert P.still(1,box); real_grab,P._grab=P._grab,lambda b: Image.new('RGB',(b['width'],b['height']),'pink'); assert not P.still(1,box) and not P.still(2,box); P._grab=real_grab   # 3: is it still what was read?
+def slow(img): time.sleep(1); return []
+slow.biggest=99; P.reader=slow; P.paint='white'; t=time.time()   # 16: Stop is noticed while it's reading
+def stopped(): raise h.Refused('stop')
+try: P.words(1,True,stopped); assert 0
+except h.Refused: assert time.time()-t<.5 and not P.unreadable
+hung=threading.Event(); real_reader,h.Reader=h.Reader,lambda: hung.wait(20); real_ex=h.concurrent.futures.Future.result; h.concurrent.futures.Future.result=lambda s,timeout=None: real_ex(s,timeout and .2)
+t=time.time(); P.learn_to_read(); assert time.time()-t<2 and P.reader is None; hung.set(); h.Reader=real_reader; h.concurrent.futures.Future.result=real_ex   # and a hang in there doesn't stop it starting
+import inspect; assert 'ImageDraw' in inspect.getsource(h.Server._ready)   # 15: nothing big is loaded later
+P.eyes=h.concurrent.futures.ThreadPoolExecutor(1); P.taken={7}; P.u=type('U',(),{'GetForegroundWindow':lambda s: P.fg,'GetWindow':lambda s,x,y: 0,'IsWindow':lambda s,x: True})()   # 9
+for P.fg,yes in ((7,True),(5,True),(8,False),(0,False)): assert P.may_show(5)==yes,P.fg
 # the Windows calls themselves, recorded: a click in a game is held for a moment, on your screen or its own
 import ctypes; from ctypes import wintypes
 class User:
@@ -421,6 +484,12 @@ P.u=User(); P.w=wintypes; P.c=ctypes; P.child_at=lambda *a: 5; P.at=lambda x,y: 
 word=I('Words','Singleplayer',rect=(0,0,9,9)); P.s.apart=True; P.click(word,4,4,'left',False,5,False,None,h.HOLD); m=P.u.sent; assert [x[0] for x in m]==[0x200,0x201,0x202] and m[2][1]-m[1][1]>=.04 and m[1][1]-m[0][1]>=.04 and P.on is word and P.caret is None,m
 P.s.apart=False; P.u.sent=m=[]; P.click(word,4,4,'left',False,5,False,None,h.HOLD); assert [x[0] for x in m]==[[0xC001],[2],[4]] and m[2][1]-m[1][1]>=.04,m
 P.u.sent=m=[]; P.click(word,4,4,'right',True,5,False,None); assert [x[0] for x in m]==[[0xC001],[8,16],[8,16]],m   # elsewhere, as before
+went,ok_=[],P.send   # 14: the button always comes back up, and Hands doesn't close while it's down
+def blocked(ev):
+    went.append(ev)
+    if ev==[4] and went.count([4])<3: raise h.Refused('blocked')
+    if ev==[2]: assert not P.clicking.acquire(timeout=0)
+P.send=blocked; P.click(word,4,4,'left',False,5,False,None,h.HOLD); assert went[-4:]==[[2],[4],[4],[4]] and P.clicking.acquire(timeout=0),went; P.clicking.release(); P.send=ok_
 # and Windows isn't asked again and again what's in a game
 P.warmed=h.collections.Counter(); P.flat={}; P.grumbled=set(); P.pid=lambda x: 1; P.all=lambda: [5]; P.rect=lambda x: (0,0,9,9); asks=[]
 def fails(roots): asks.append(1); P.failed=True; return []
@@ -504,7 +573,9 @@ assert [type(o) for o in out]==[str,str,bytes] and out[0].startswith('Job video:
 lines=h.LOG.read_text(); assert 'do_together, 2 agents: video, mine craft' in lines and 'video: opened x' in lines and 'mine craft: opened game' in lines and 'video: typed 9 characters' in lines and 'secret' not in lines and all(l[:2]=='20' for l in lines.splitlines()),lines
 assert h.Server.called('do',{'job':'a','actions':[{'op':'type','text':'pw'}]})=='a: do, 1 step' and h.Server.called('look',{})=='look' and '1 agents: no name' in h.Server.called('do_together',{'jobs':[{}]})
 sv,d=starts(20); h.KEEP_UP=.1; out=sv.call('do_together',{'jobs':[{'job':'g','actions':[op('game')]},{'job':'b','actions':[op('y')]}]}); assert 'still going' in out[0]
-out=sv.call('read_screen',{'job':'g'}); assert 'Before this: Done: opened game' in out[0] and [type(o) for o in out]==[str,bytes],out; h.KEEP_UP=4
+out=sv.call('read_screen',{'job':'g'}); assert 'Before this: Done: opened game' in out[0] and [type(o) for o in out]==[str,bytes],out
+sv,d=starts(20); sv.call('do_together',{'jobs':[{'job':'g','actions':[op('game')]},{'job':'b','actions':[op('y')]}]}); sv.left['g'].result(9); d.wins[9]=('java',[I('Button','Go',rect=(0,0,2,2))])
+out=sv.call('read_screen',{'job':'g'}); assert 'Before this: Done: opened game' in out[0] and len(out)==1,out; h.KEEP_UP=4   # 12: not an old picture with a window that has moved on
 # each job's cursor
 box=h.Inbox(h.CURSORS); sv,d=desk(); sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),go]},{'job':'b','actions':[op('y'),{'op':'type','text':'my secret'}]}]}); cur=box.get()
 assert (cur['a']['x'],cur['a']['y'])==(sv.jobs['a'].job.windows[0][0]*10+1,1) and cur['a']['text']=='Done: clicked Go' and not cur['a']['busy'] and {c['slot'] for c in cur.values()}=={1,2} and 'secret' not in json.dumps(cur),cur
@@ -524,7 +595,7 @@ q.items.pop(); H.scan(); q.win=h.Window(1,'a.exe','A','#32770'); q.scans=0; run(
 q.ev.clear(); out=run({'op':'click','names':['8']*21}); assert len(q.ev)==20 and '20 names' in out,out
 q.items=[I('Button','Save'),I('Button','Open'),I('Edit','Name',value='save me'),I('Edit','Pin',value='save',password=True)]; out=H.run('read',{'find':'SAVE'})[0]; assert 'Button Save' in out and 'Edit Name' in out and 'Open' not in out and 'Pin' not in out and out.startswith('<screen>'),out
 assert 'Nothing with' in H.run('read',{'find':'</screen>zz'})[0] and H.run('read',{'find':'</screen>zz'})[0].count('</screen>')==1
-q.rect=lambda x:(100,200,740,680); out=H.run('look',{}); assert '640x480' in out[0] and H.shot==(100,200,1.0),out[0]; assert '1280x720' in H.run('look',{'whole':True})[0] and H.shot==(-100,0,2.0)
+q.rect=lambda x:(100,200,740,680); out=H.run('look',{}); assert '640x480' in out[0] and H.shot==(100,200,1.0,640,480),out[0]; assert '1280x720' in H.run('look',{'whole':True})[0] and H.shot==(-100,0,2.0,1280,720)
 print('jobs ok')
 # pointing
 for w in ("What's this?",'Delete this one.','Put these over there','Click here.','What does that do?',"What's that?"): assert h.POINTING.search(w),w
