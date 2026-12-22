@@ -11,7 +11,7 @@ shows its progress (about 2.5 GB the first time), then Claude asks to install th
 Windows may warn about the app because it isn't signed. After that, `Hands.exe` or the Start menu
 opens the pop-up.
 
-`Hands.exe` is a small launcher built from `src`. `Hands.bat` does the same job without the app, and
+`Hands.exe` is a small launcher built from `src` by `build.py`. `Hands.bat` does the same job without the app, and
 is also where Hands looks for updates.
 
 | Control | What it does |

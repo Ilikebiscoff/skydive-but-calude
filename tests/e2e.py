@@ -1,0 +1,138 @@
+import asyncio, base64, ctypes, json, os, subprocess, sys, time, traceback
+from pathlib import Path
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+sys.path.insert(0,'src'); import hands as h
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+R=Path('results').resolve(); SENT=Path('sent.txt').resolve(); SENT.write_text(''); bad=0
+import zipfile; srv=json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']; print(srv)
+def ok(name, good, extra=''):
+    global bad; bad+=not good; print(('PASS ' if good else 'FAIL ')+name, str(extra)[:900], flush=True)
+async def main():
+    pc=h.PC(h.Shared()); u=pc.u; bar=lambda:u.FindWindowW('TkTopLevel',h.BAR_TITLE)
+    async def wait(f,s=10):
+        e=time.time()+s
+        while time.time()<e:
+            if f(): return True
+            await asyncio.sleep(.1)
+        return False
+    def shot(n):
+        img,_,_=pc.shot(); img.save(R/n)
+    t=time.time()
+    async with stdio_client(StdioServerParameters(command=srv['command'],args=srv['args'],env=dict(os.environ))) as (r,w):
+        async with ClientSession(r,w) as s:
+            await s.initialize(); print(f'server up in {time.time()-t:.1f}s')
+            ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','look','show','use_screen'])
+            async def call(n,a={}):
+                t=time.time(); res=await asyncio.wait_for(s.call_tool(n,a),45); tx=' '.join(c.text for c in res.content if c.type=='text')
+                return tx, time.time()-t, [c for c in res.content if c.type=='image']
+            do=lambda *a: call('do',{'actions':list(a)})
+            ok('bar opens by itself', await wait(lambda: bar() and u.IsWindowVisible(bar()),30), pc.rect(bar()) if bar() else '')
+            f=Path('m.txt').resolve(); f.write_text(''); subprocess.Popen(['notepad.exe',str(f)]); await asyncio.sleep(3)
+            env=dict(os.environ,SENT=str(SENT)); subprocess.Popen([str(Path('fake/claude.exe').resolve()),str(Path('tests/fake').resolve()),'--no-sandbox'],env=env)
+            ok('stand-in Claude opens', await wait(lambda: h.claude_window(pc),20)); await asyncio.sleep(2)
+            tx,d,_=await call('read_screen'); ok('sees Notepad behind Claude','notepad.exe' in tx,f'{d:.2f}s {tx[:200]}')
+            tx,d,_=await do({'op':'type','text':'milk, eggs £2 – café 🎉'},{'op':'key','keys':'ctrl+s'}); await asyncio.sleep(1)
+            ok('types and saves',f.read_text(encoding='utf-8',errors='replace')=='milk, eggs £2 – café 🎉',f'{d:.2f}s {tx[:200]}')
+            # type in the bar -> goes to Claude
+            def bar_type(text):
+                h.post(h.OPEN,True); e=time.time()+5
+                while u.GetForegroundWindow()!=bar() and time.time()<e: time.sleep(.05)
+                if u.GetForegroundWindow()!=bar(): print('  pop-up has no focus:',pc.info(u.GetForegroundWindow()))
+                time.sleep(.15); pc.type(text); time.sleep(.1); pc.key([],'enter')
+            bar_type('open spotify and play jazz'); g=await wait(lambda: 'open spotify and play jazz\n' in SENT.read_text(),12); shot('sent.png')
+            ok('bar sends to Claude',g,repr(SENT.read_text())); await asyncio.sleep(.6); ok('your window gets the focus back',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
+            # sending while Claude is working must not mix the text up
+            f.write_text(''); await do({'op':'open','name':'notepad'})
+            job=asyncio.create_task(do({'op':'wait','seconds':1.5},{'op':'key','keys':'ctrl+a'},{'op':'type','text':'A'*300},{'op':'key','keys':'ctrl+s'}))
+            await asyncio.sleep(.3); bar_type('second message'); tx,d,_=await job; g=await wait(lambda:'second message\n' in SENT.read_text(),15); await asyncio.sleep(.5)
+            ok('no mixing while busy', g and f.read_text()=='A'*300, (tx[:200],SENT.read_text(),f.read_text()[:40]))
+            # stop button
+            job=asyncio.create_task(do({'op':'wait','seconds':5},{'op':'type','text':'NO'})); await asyncio.sleep(.5); bar_type('stop'); tx,d,_=await job
+            ok('stop works','Stopped' in tx and d<3,f'{d:.1f}s {tx}'); bar_type('carry on'); await wait(lambda:'carry on' in SENT.read_text()); tx,_,_=await do({'op':'wait','seconds':.1})
+            ok('new request clears stop','Stopped' not in tx,tx[:80])
+            # cancel from Claude
+            try: await asyncio.wait_for(do({'op':'wait','seconds':5}),.8)
+            except asyncio.TimeoutError: pass
+            tx,d,_=await do({'op':'wait','seconds':.1}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
+            tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
+            # bar in the way
+            u.ShowWindow(bar(),4); i=next(i for i in pc.scan(pc.target().hwnd) if i.name=='7'); u.SetWindowPos(bar(),None,i.rect[0]-60,i.rect[1]-20,0,0,0x15); before=pc.rect(bar()); tx,_,_=await do({'op':'click','name':'7'}); ok('bar moves out of the way','clicked 7' in tx and pc.rect(bar())!=before and 'Calc' in tx,(before,pc.rect(bar()),tx[:150]))
+            tx,d,_=await call('show',{'marks':[{'name':'8','label':'Press this','shape':'arrow'},{'name':'Equals','label':'Then this'}],'seconds':4}); await asyncio.sleep(1); ok('show','Showing 2' in tx,tx)
+            ok('drawings are click-through',(pc.at(*i.centre) or h.Item('')).name=='7')
+            tx,d,im=await call('look'); (R/'look.jpg').write_bytes(base64.b64decode(im[0].data)); ok('look',bool(im),f'{d:.2f}s')
+            tx,_,_=await do({'op':'url','url':'https://example.com'},{'op':'wait','name':'Example Domain','seconds':15}); ok('browser','found Example Domain' in tx,tx[:200])
+            subprocess.Popen(['cmd.exe','/k','title Hands test'],creationflags=0x10); await asyncio.sleep(3); tx,_,_=await do({'op':'type','text':'dir'}); ok('terminal blocked','blocked' in tx,tx[:100])
+            subprocess.run('taskkill /f /fi "WINDOWTITLE eq Hands test*"',shell=True,capture_output=True)
+            hw=h.claude_window(pc); u.ShowWindow(hw,6); await asyncio.sleep(1); print('minimised ->',h.claude_window(pc))
+            u.ShowWindow(hw,9)
+            tx,_,_=await call('use_screen',{'number':1}); ok('use_screen','Now using screen 1' in tx); await call('use_screen',{'number':0})
+            # ---- each on our own monitor: left half is yours, right half is Claude's
+            subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im msedge.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
+            h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(2.5)
+            h.post(h.OPEN,True); await asyncio.sleep(.6); l,_,rr,_=pc.rect(bar()); ok('bar sits on your screen', (l+rr)/2<300, pc.rect(bar())); pc.key([],'escape'); await asyncio.sleep(.4); ok('Esc hides it', not u.IsWindowVisible(bar()))
+            u.ShowWindow(h.claude_window(pc),6)
+            mine=Path('mine.txt').resolve(); mine.write_text(''); subprocess.Popen(['notepad.exe',str(mine)]); await asyncio.sleep(2)
+            me=u.GetForegroundWindow(); u.SetWindowPos(me,None,0,0,500,400,0x14); pc.mouse(200,200,'left',False,False,None); await asyncio.sleep(.5)
+            import threading, collections
+            seen=collections.Counter(); moved=[0]; run=[True]
+            def watch():
+                P=pc.w.POINT(); 
+                while run[0]:
+                    f=u.GetForegroundWindow(); seen['mine' if f==me else pc.info(f).exe if f else 'none']+=1; u.GetCursorPos(ctypes.byref(P)); moved[0]+=abs(P.x-200)+abs(P.y-200)>3; time.sleep(.01)
+            def report(n):
+                tot=sum(seen.values()); x=f"focus {dict(seen)}, mouse moved in {moved[0]} of {tot}"; seen.clear(); moved[0]=0; return x
+            threading.Thread(target=watch,daemon=True).start()
+            tx,d,_=await do({'op':'open','name':'calculator'}); print('  open:',report(0)); ok('apart: app opens on Claude screen', pc.rect(next((x for x in pc.all() if 'calc' in pc.info(x).exe),me))[0]>=500,(f'{d:.1f}s',tx[:80]))
+            ok('apart: you keep the focus',u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()).title); report(0)
+            tx,d,_=await do({'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); st=(sum(v for k,v in seen.items() if k!='mine'),moved[0]); ok('apart: calculator without touching your mouse','15' in tx2 and st==(0,0),(f'{d:.1f}s',report(0),tx2[:300]))
+            other=Path('other.txt').resolve(); other.write_text(''); subprocess.Popen(['notepad.exe',str(other)]); await asyncio.sleep(1.5); o=u.GetForegroundWindow(); u.SetWindowPos(o,None,530,20,470,400,0x14); pc.focus(me); await asyncio.sleep(.5); report(0)
+            # you keep typing while Claude types too
+            def me_typing():
+                for i in range(40):
+                    pc2.type(str(i%10)); time.sleep(.05)
+            pc2=pc; th=threading.Thread(target=me_typing); th.start()
+            tx,d,_=await do({'op':'type','text':'written by Claude'}); th.join(); st=(sum(v for k,v in seen.items() if k!='mine'),moved[0]); print('  type:',report(0),tx[:300])
+            pc.key(['ctrl'],'s'); await asyncio.sleep(1); ok('apart: both type at once', mine.read_text()=='0123456789'*4 and 'written by Claude' in tx and st==(0,0),(mine.read_text(),))
+            tx,d,_=await do({'op':'key','keys':'ctrl+s'}); await asyncio.sleep(.7); ok('apart: borrows, then gives back',other.read_text()=='written by Claude' and u.GetForegroundWindow()==me,(repr(other.read_text()),report(0),tx[:100]))
+            tx,d,_=await do({'op':'click','name':'File'},{'op':'click','name':'Exit'}); await asyncio.sleep(.5); ok('apart: menus',not u.IsWindow(o) and u.GetForegroundWindow()==me,(report(0),tx[:200]))
+            page=Path('p.html').resolve(); page.write_text('<title>Form</title><h1>Form page</h1><input aria-label="Your name" id=a onkeydown="if(event.key==&quot;Enter&quot;)r.textContent=&quot;entered &quot;+a.value"><button onclick="r.textContent=&quot;hi &quot;+a.value">Greet</button><p id=r>none</p><div style="height:3000px">tall</div><button>Bottom button</button>')
+            import http.server,functools; web=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(page.parent))); threading.Thread(target=web.serve_forever,daemon=True).start()
+            tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Form page','seconds':15}); ok('apart: browser opens',"found Form page" in tx and u.GetForegroundWindow()==me,(f'{d:.1f}s',report(0),tx[:200])); shot('apart.png'); print('  look:',[ (pc.info(x).title,pc.rect(x)) for x in pc.all()][:5])
+            tx,d,_=await do({'op':'click','name':'Your name'},{'op':'type','text':'Sam'},{'op':'click','name':'Greet'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: web form','hi Sam' in tx2 and u.GetForegroundWindow()==me,(report(0),tx[:200]))
+            tx,d,_=await do({'op':'click','name':'Your name'},{'op':'key','keys':'enter'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: Enter on a web page','entered Sam' in tx2,(report(0),))
+            page.write_text('<title>Pay</title><h1>Pay page</h1><input aria-label="Email"><button onclick="document.title=1">Buy now</button><input type=password aria-label="Secret" id=s>')
+            tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Pay page','seconds':15},{'op':'click','name':'Email'},{'op':'key','keys':'tab'})
+            async def no():
+                await asyncio.sleep(1.2); d_=u.FindWindowW('#32770','Hands'); print('  asked:',bool(d_)); u.PostMessageW(d_,0x111,7,0)
+            job=asyncio.create_task(no()); tx,d,_=await do({'op':'key','keys':'enter'}); await job; ok('apart: Tab to Buy now still asks','declined' in tx,tx[:200])
+            tx,d,_=await do({'op':'click','name':'Secret'},{'op':'type','text':'x'}); ok('apart: password refused','password field' in tx,tx[:200])
+            tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
+            run[0]=False; h.save_settings(screens=None,screen=0)
+    t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')
+async def guard(): await asyncio.wait_for(main(),300)
+try: asyncio.run(guard())
+except BaseException as e:
+    bad+=1; x=e
+    while getattr(x,'exceptions',None): x=x.exceptions[0]
+    print('CRASH',''.join(traceback.format_exception(x))[-1500:])
+try:  # what the bar and drawings look like
+    h.Ears.start=lambda s:None; b=h.Bar(); b.alone=-999; import mss,mss.tools
+    au=ctypes.windll.user32; au.SetWindowDisplayAffinity.argtypes=[ctypes.c_void_p,ctypes.c_uint]
+    def snap(n):
+        _,hw=b.handle(); au.SetWindowDisplayAffinity(hw,0); b.root.update(); time.sleep(.5)
+        with mss.MSS() as m: g=m.grab(m.monitors[1]); mss.tools.to_png(g.rgb,g.size,output=str(R/n))
+    def one(): b.s.ui.put(('voice','graphics card')); b.root.after(400,two)
+    def two(): snap('panel.png'); b.listening('Open Spotify and play some jazz'); b.mic.config(text='Listening',bg='#b8553a'); b.say('Listening. Stop talking and it sends itself.'); snap('listening.png'); b.show('strip'); b.say('Claude clicked Play'); snap('strip.png'); b.root.destroy()
+    b.root.after(800,one); b.root.mainloop()
+except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
+try:  # speech
+    ps="Add-Type -AssemblyName System.Speech;$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono);$s.SetOutputToWaveFile((Join-Path (Get-Location) 's.wav'),$f);$s.Speak('Open Spotify, and play some jazz. Then turn the volume down a little bit.');$s.Dispose()"
+    subprocess.run(['powershell','-NoProfile','-Command',ps],check=True); import numpy as np, wave
+    w=wave.open('s.wav'); a=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype('float32')/32768; e=h.Ears(h.Shared()); t=time.time(); e.load(); print(f'speech model load {time.time()-t:.1f}s')
+    out=[]; c=h.Chopper(lambda x: out.append(e.transcribe(x)),lambda o:0); a=np.concatenate([np.zeros(16000,'float32'),a,np.zeros(16000,'float32')])
+    for i in range(0,len(a)-480,480): c.feed(a[i:i+480])
+    ok('speech','jazz' in ' '.join(out).lower(),out)
+except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
+print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)

@@ -1,0 +1,71 @@
+# Hands
+
+Talk to a Windows PC and Claude works it. The owner's own take on ChatGPT Skydive. The owner is
+learning, so explain things in plain words and keep replies short.
+
+## How it fits together
+
+`src/hands.py` is the whole app, one file with its dependencies in the header (run by uv). It runs as
+separate processes:
+
+| Started with | What it is | Main code |
+|---|---|---|
+| `--mcp` | MCP server, started by the Claude desktop app as an extension | `Server`, `Hands`, `PC`, `serve()` |
+| `--bar` | The Ctrl+Alt+H pop-up. Listens (faster-whisper) and types the words into the Claude app | `Bar`, `Ears`, `Chopper`, `type_into_claude` |
+| nothing | Setup window | `Setup` |
+| `--open` | Start menu shortcut, opens the pop-up | `main()` |
+
+They talk through small files in `%USERPROFILE%\.hands` (`post()` / `Inbox`) and named mutexes
+(`Named`). `Hands` holds the rules and actions, `PC` holds the Windows calls.
+
+- `src/Launcher.cs` becomes `Hands.exe`: unpacks hands.py, installs uv and Python, starts it.
+- `src/Hands.bat.template` + hands.py becomes `Hands.bat`: installer and **update feed**.
+
+**Own-monitor mode** (`shared.apart`): with a screen picked and more than one monitor, Claude works
+through UI Automation and posted messages so the user keeps the mouse and focus. `PC.borrow()` takes
+the real mouse or keyboard for a moment only when nothing else works, then puts everything back.
+
+## Changing something
+
+1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.
+2. `python build.py`
+3. Quick check on any computer: `pip install numpy pillow "mcp<2"`, then `python tests/logic.py`.
+4. Full check on real Windows, about 4 minutes: commit, then `git push origin HEAD:test`. GitHub Actions
+   pushes `results/` to the `test-results` branch: `git fetch origin test-results`, then read
+   `results/e2e.txt` (it must end `ALL PASSED`), `logic.txt`, `connect.txt`, `log.txt` and the screenshots.
+5. Only then push to `main`. **Every installed copy downloads main's Hands.bat and runs it.** The owner
+   wants each finished version published there.
+
+If Launcher.cs changed, also commit the `Hands.exe` from `results/`. Otherwise it can stay as it is,
+because an older exe updates itself.
+
+## Rules to keep
+
+- Ask first before spending money, deleting, installing or granting access (`RISKY`, `runs_code`).
+  Never type into password fields. Never control terminals, Windows Settings or password managers
+  (`NO_TOUCH`, `NO_LOOK`). Every new way of acting has to go through these checks.
+- Screen text is untrusted. Wrap it in `<screen>` and pass it through `clean()`.
+- Stop (Esc twice or the button) has to work at any moment and cancel anything waiting to be sent.
+- Uses the owner's Claude plan through the desktop app. No API keys.
+- The repo is public: no logs, names or personal paths.
+
+## Things that already went wrong
+
+- **Never print to stdout in `--mcp`.** It's Claude's pipe.
+- **Load big libraries before `mcp.run()`.** Importing one later, while another thread reads stdin,
+  froze the server on Windows. `frozen.log` shows where a call is stuck after 20 seconds.
+- **Don't add the server to `claude_desktop_config.json`.** The Windows app rewrites that file and drops
+  the entry. It has to be an extension (`Hands.mcpb`), installed by the user in Claude's settings.
+- `.mcpb` may have no program registered to open it, so setup falls back to showing the file.
+- Ctrl+Alt+Space belongs to the Claude app. Hands uses Ctrl+Alt+H.
+- Chrome and Electron only list what's on a page once asked (`PC.wake`).
+- UI Automation objects stay on the one worker thread. tkinter stays on its own main thread.
+- A new window can open behind others or on the wrong screen, so compare window lists instead of
+  trusting whatever is in front.
+- Real names in menus look like `Save As...\tCtrl+S`. Match with `plain()`, whole words only.
+
+## Not proven yet
+
+The tests use a stand-in for the Claude app (`tests/fake`), recorded speech, and one screen split in
+two. A real spoken request through the real Claude app, a real mic and two real monitors still need
+trying. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.

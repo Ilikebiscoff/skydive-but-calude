@@ -1,0 +1,36 @@
+@echo off
+rem Hands: double-click to add Hands to the Claude app. Everything below the marker is the app.
+setlocal
+title Hands setup
+rem Started from PowerShell 7, the older PowerShell used below would load the wrong modules.
+set "PSModulePath="
+set "SELF=%~f0"
+set "DIR=%USERPROFILE%\.hands"
+set "APP=%DIR%\hands.py"
+set "PATH=%USERPROFILE%\.local\bin;%PATH%"
+echo Starting Hands setup. A window will open in a moment...
+if not exist "%DIR%" mkdir "%DIR%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:SELF); $i=$t.IndexOf('#==HANDS'+'-APP=='); if($i -lt 0){exit 1}; [IO.File]::WriteAllText($env:APP,$t.Substring($i))"
+if errorlevel 1 goto failed
+where uvw >nul 2>nul
+if not errorlevel 1 goto ready
+echo Installing uv, the tool that runs Hands...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+where uv >nul 2>nul
+if errorlevel 1 goto failed
+:ready
+uv python install -q 3.12
+if errorlevel 1 goto failed
+rem Try it here first, so if something is wrong you can read it.
+uv run --no-project --managed-python --python 3.12 python -c "import tkinter; tkinter.Tk().destroy()"
+if errorlevel 1 goto failed
+echo The setup window is open. You can close this one.
+start "" uvw run --no-project --managed-python --python 3.12 python "%APP%"
+if errorlevel 1 goto failed
+timeout /t 4 /nobreak >nul 2>nul
+exit /b 0
+:failed
+echo.
+echo Hands couldn't be set up. Copy the messages above and send them to Claude.
+pause
+exit /b 1
