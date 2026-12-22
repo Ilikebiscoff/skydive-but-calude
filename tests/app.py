@@ -29,8 +29,8 @@ try:
     h.save_settings(live=False)
     # a PC with an older version: press "Install newest update", like a person
     disk = h.HOME / 'hands.py'; code = disk.read_text(encoding='utf-8'); feed = Path('Hands.bat').resolve().as_uri()
+    server.kill(); time.sleep(1); h.close_hands(); time.sleep(2)  # (first, or its own look for updates could put a newer file back)
     disk.write_text(code.replace(f'VERSION = "{h.VERSION}"', 'VERSION = "2.9"', 1).replace(h.UPDATE_URL, feed), encoding='utf-8', newline=''); (h.HOME / 'update.py').unlink(missing_ok=True)
-    server.kill(); time.sleep(1); h.close_hands(); time.sleep(2)
     server = subprocess.Popen([srv['command'], *srv['args']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); wait(h.Named('Server').exists, 60)
     # (the old server fetches updates by itself too, so put the old file back once it has started)
     time.sleep(6); disk.write_text(code.replace(f'VERSION = "{h.VERSION}"', 'VERSION = "2.9"', 1).replace(h.UPDATE_URL, feed), encoding='utf-8', newline='')
