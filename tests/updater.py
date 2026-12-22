@@ -16,7 +16,11 @@ def wait(f, s=60):
     return False
 def snap(n): pc.shot()[0].save(f'updater_{how}_{n}.png')
 def run(*args, **env): return subprocess.Popen([h.find_uv('uvw'), 'run', '--script', str(disk), *args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(Path.home()), env={**os.environ, **env})
-feed = urllib.request.urlopen(h.UPDATE_URL, timeout=20).read().decode('utf-8'); live = h.version_of(feed[feed.index(h.MARKER):])
+def fetch(): f = urllib.request.urlopen(h.UPDATE_URL, timeout=20).read().decode('utf-8'); return f, h.version_of(f[f.index(h.MARKER):])
+for _ in range(24):  # just after publishing, GitHub can hand out the version before for a few minutes
+    feed, live = fetch()
+    if live > h.version_of(old.decode('utf-8')): break
+    time.sleep(15)
 h.close_hands(); time.sleep(2); disk.write_bytes(old); (h.HOME / 'update.py').unlink(missing_ok=True); was = on_disk(); print(f'{text(was)} on this PC, {text(live)} is out')
 ok('there is something to update to', live > was)
 if how == 'itself':
@@ -35,4 +39,4 @@ else:
         ok('the button installs the live version', wait(lambda: on_disk() == live, 90), f'{time.time() - t:.0f}s'); ok('the window comes back as the new one', wait(lambda: win() and win() != first, 120), f'{time.time() - t:.0f}s'); time.sleep(6); snap('after')
 ok('what is on this PC is exactly what was published', how == 'offline' or disk.read_text(encoding='utf-8').rstrip() == feed[feed.index(h.MARKER):].replace('\r\n', '\n').rstrip())
 log = h.LOG.read_text(encoding='utf-8', errors='replace').splitlines() if h.LOG.exists() else []; print('\n'.join(l for l in log if 'updat' in l.lower())[-800:])
-h.close_hands(); print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)
+h.close_hands(); print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(1 if bad else 0)
