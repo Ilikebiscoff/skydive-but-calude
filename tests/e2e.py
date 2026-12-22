@@ -23,7 +23,7 @@ async def main():
     async with stdio_client(StdioServerParameters(command=srv['command'],args=srv['args'],env=dict(os.environ))) as (r,w):
         async with ClientSession(r,w) as s:
             await s.initialize(); print(f'server up in {time.time()-t:.1f}s')
-            ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','look','show','use_screen'])
+            ok('tools',[x.name for x in (await s.list_tools()).tools]==['read_screen','do','do_together','look','show','use_screen'])
             async def call(n,a={}):
                 t=time.time(); res=await asyncio.wait_for(s.call_tool(n,a),45); tx=' '.join(c.text for c in res.content if c.type=='text')
                 return tx, time.time()-t, [c for c in res.content if c.type=='image']
@@ -68,6 +68,19 @@ async def main():
             hw=h.claude_window(pc); u.ShowWindow(hw,6); await asyncio.sleep(1); print('minimised ->',h.claude_window(pc))
             u.ShowWindow(hw,9)
             tx,_,_=await call('use_screen',{'number':1}); ok('use_screen','Now using screen 1' in tx); await call('use_screen',{'number':0})
+            # ---- several jobs at once, sharing the mouse
+            subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
+            sums=lambda a,b: [{'op':'open','name':'calculator'},{'op':'click','name':a},{'op':'click','name':'Add'},{'op':'click','name':b},{'op':'click','name':'Equals'}]
+            note=lambda t: [{'op':'open','name':'notepad'},{'op':'wait','name':'Text Editor','seconds':8},{'op':'type','text':t}]
+            async def reads(*names):
+                return {n:(await call('read_screen',{'job':n}))[0] for n in names}
+            tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('9','8')},{'job':'one','actions':note('first note')},{'job':'two','actions':note('second note')}]}); print(tx[:1500]); shot('jobs.png')
+            r_=await reads('sums','one','two'); ok('jobs: three at once, each in its own window',"'17'" in r_['sums'] and "'first note'" in r_['one'] and "'second note'" in r_['two'],(f'{d:.1f}s',{k:v[:260] for k,v in r_.items()}))
+            tx,_,_=await call('do',{'job':'one','actions':[{'op':'type','text':' and more'}]}); r_=await reads('one','two'); ok('jobs: carry on with one later','and more' in r_['one'] and 'and more' not in r_['two'],{k:v[:200] for k,v in r_.items()})
+            t=time.time(); both=await asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':3}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':3}]})); ok('jobs: separate agents overlap',time.time()-t<5.5 and all('waited' in x[0] for x in both),f'{time.time()-t:.1f}s')
+            tx,_,im=await call('look',{'job':'sums'}); (R/'look_job.jpg').write_bytes(base64.b64decode(im[0].data)); ok('jobs: look brings its window forward','calc' in pc.info(u.GetForegroundWindow()).exe,pc.info(u.GetForegroundWindow()))
+            job=asyncio.gather(call('do',{'job':'one','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]}),call('do',{'job':'two','actions':[{'op':'wait','seconds':5},{'op':'type','text':'NO'}]})); await asyncio.sleep(.6); h.post(h.CONTROL,'stop'); t=time.time(); both=await job
+            ok('jobs: stop stops them all',time.time()-t<2 and all('Stopped' in x[0] for x in both),[x[0][:80] for x in both]); tx,_,_=await call('do',{'job':'sums','actions':[{'op':'click','name':'7'}]}); ok('jobs: an idle job hears about the stop','stopped this job' in tx,tx[:100]); h.post(h.CONTROL,'go'); await asyncio.sleep(.5)
             # ---- each on our own monitor: left half is yours, right half is Claude's
             subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im msedge.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
             h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(2.5)
@@ -97,7 +110,7 @@ async def main():
             pc.key(['ctrl'],'s'); await asyncio.sleep(1); ok('apart: both type at once', mine.read_text()=='0123456789'*4 and 'written by Claude' in tx and st==(0,0),(mine.read_text(),))
             tx,d,_=await do({'op':'key','keys':'ctrl+s'}); await asyncio.sleep(.7); ok('apart: borrows, then gives back',other.read_text()=='written by Claude' and u.GetForegroundWindow()==me,(repr(other.read_text()),report(0),tx[:100]))
             tx,d,_=await do({'op':'click','name':'File'},{'op':'click','name':'Exit'}); await asyncio.sleep(.5); ok('apart: menus',not u.IsWindow(o) and u.GetForegroundWindow()==me,(report(0),tx[:200]))
-            page=Path('p.html').resolve(); page.write_text('<title>Form</title><h1>Form page</h1><input aria-label="Your name" id=a onkeydown="if(event.key==&quot;Enter&quot;)r.textContent=&quot;entered &quot;+a.value"><button onclick="r.textContent=&quot;hi &quot;+a.value">Greet</button><p id=r>none</p><div style="height:3000px">tall</div><button>Bottom button</button>')
+            page=Path('p.html').resolve(); page_form=('<title>Form</title><h1>Form page</h1><input aria-label="Your name" id=a onkeydown="if(event.key==&quot;Enter&quot;)r.textContent=&quot;entered &quot;+a.value"><button onclick="r.textContent=&quot;hi &quot;+a.value">Greet</button><p id=r>none</p><div style="height:3000px">tall</div><button>Bottom button</button>'); page.write_text(page_form)
             import http.server,functools; web=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(page.parent))); threading.Thread(target=web.serve_forever,daemon=True).start()
             tx,d,_=await do({'op':'url','url':f'http://127.0.0.1:{web.server_port}/p.html'},{'op':'wait','name':'Form page','seconds':15}); ok('apart: browser opens',"found Form page" in tx and u.GetForegroundWindow()==me,(f'{d:.1f}s',report(0),tx[:200])); shot('apart.png'); print('  look:',[ (pc.info(x).title,pc.rect(x)) for x in pc.all()][:5])
             tx,d,_=await do({'op':'click','name':'Your name'},{'op':'type','text':'Sam'},{'op':'click','name':'Greet'}); await asyncio.sleep(.4); tx2,_,_=await call('read_screen'); ok('apart: web form','hi Sam' in tx2 and u.GetForegroundWindow()==me,(report(0),tx[:200]))
@@ -109,9 +122,12 @@ async def main():
             job=asyncio.create_task(no()); tx,d,_=await do({'op':'key','keys':'enter'}); await job; ok('apart: Tab to Buy now still asks','declined' in tx,tx[:200])
             tx,d,_=await do({'op':'click','name':'Secret'},{'op':'type','text':'x'}); ok('apart: password refused','password field' in tx,tx[:200])
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
+            page2=Path('q.html').resolve(); page2.write_text(page_form); u.SetForegroundWindow(me); pc.focus(me); await asyncio.sleep(.5); report(0)
+            tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('6','8')},{'job':'note','actions':note('jobs note')},{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Form page','seconds':15},{'op':'click','name':'Your name'},{'op':'type','text':'Ann'},{'op':'click','name':'Greet'}]}]}); print('  jobs:',f'{d:.1f}s',report(0),tx[:1500]); shot('jobs_apart.png')
+            await asyncio.sleep(.4); r_=await reads('sums','note','web'); ok('apart: three jobs at once',"'14'" in r_['sums'] and "'jobs note'" in r_['note'] and 'hi Ann' in r_['web'],{k:v[:260] for k,v in r_.items()}); ok('apart: jobs leave your window alone',mine.read_text()=='0123456789'*4 and u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()))
             run[0]=False; h.save_settings(screens=None,screen=0)
     t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')
-async def guard(): await asyncio.wait_for(main(),300)
+async def guard(): await asyncio.wait_for(main(),420)
 try: asyncio.run(guard())
 except BaseException as e:
     bad+=1; x=e

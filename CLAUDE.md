@@ -30,6 +30,13 @@ with the mic still on. `claude_free()` holds the next one while the Claude app s
 because a message sent mid-answer may interrupt it. That relies on the button's name (`CLAUDE_BUSY`),
 which hasn't been checked against the real app yet.
 
+**Jobs** (`do_together`, or `job=` on the other tools): several things at once. Each job has its own
+`Hands` (ids, what it last saw) and `Job` (its windows, where it's typing), but shares the one `PC` and
+worker thread. `Hands.steps()` is a generator: every `yield` lets another job have a go (`_piece`), so
+only waiting overlaps, never typing. `PC.taken` keeps jobs out of each other's windows. On Stop every
+job gets `stopped`, so one that was only thinking still hears about it. Jobs exist because the Claude app's
+own sub-agents reportedly can't reach desktop extensions. If they can, each just uses its own job name.
+
 ## Changing something
 
 1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.

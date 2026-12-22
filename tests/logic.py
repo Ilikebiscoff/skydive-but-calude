@@ -124,6 +124,47 @@ sv=h.Server(); sv.turn=L(); f=Fake(); sv.hands=h.Hands(f,sv.s); h.screens=lambda
 key={'actions':[{'op':'key','keys':'tab'}]}
 h.save_settings(screen=0); assert 'pressed' in sv.call('do',key)[0]
 sv.halt('t'); sv.stopped_at-=60; assert 'Stopped' in sv.call('do',key)[0]; sv.stopped_at-=6; assert 'pressed' in sv.call('do',key)[0]
-th=threading.Timer(.3,sv.cancel); th.start(); t=time.time(); sv.call('do',{'actions':[{'op':'wait','seconds':3}]}); assert time.time()-t<1; assert 'pressed' in sv.call('do',key)[0]
+th=threading.Timer(.3,sv.cancel,('do',key)); th.start(); t=time.time(); sv.call('do',{'actions':[{'op':'wait','seconds':3}]}); assert time.time()-t<1; assert 'pressed' in sv.call('do',key)[0]
 assert 'Now using screen 2' in sv.call('use_screen',{'number':2})[0] and h.saved_box()==(100,0,200,100) and 'only 2' in sv.call('use_screen',{'number':9})[0] and sv.turn.n==0
 print('server ok')
+# several jobs at once: each keeps to its own window, and waiting never holds up the others
+class Desk(Fake):
+    def __init__(s): super().__init__(); s.wins={}; s.job=None; s.taken=set(); s.menu=False; s.max=9
+    def enter(s,j,taken): assert s.job is None; s.job,s.taken=j,taken
+    def leave(s): s.job=None
+    def target(s):
+        if not s.job.windows: raise h.Refused('no window yet')
+        n=s.job.windows[-1][0]; return h.Window(n,s.wins[n][0]+'.exe',s.wins[n][0],'')
+    front=target
+    def scan(s,n): return list(s.wins[n][1])
+    def all(s): return list(s.wins)
+    def adopt(s,had): pass
+    def menu_open(s): return s.menu
+    def launch(s,n):
+        k=len(s.wins)+1; s.wins[k]=(n,[I('Button','Go',rect=(k*10,0,k*10+2,2)),I('Button','Pay now',rect=(k*10,8,k*10+2,10))]); s.job.windows.append((k,1)); s.ev.append((s.job.name,'open',n)); return n
+    def mouse(s,x,y,*a): s.ev.append((s.job.name,'click',x))
+    def type(s,t): s.ev.append((s.job.name,'type',t))
+def desk(screen=0):
+    h.save_settings(screen=screen); sv=h.Server(); sv.turn=L(); d=Desk(); sv.hands=h.Hands(d,sv.s); return sv,d
+op=lambda n:{'op':'open','name':n}; go={'op':'click','name':'Go'}; w=lambda t:{'op':'wait','seconds':t}
+for scr in (0,1):
+    sv,d=desk(scr); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'A','actions':[op('x'),w(1),go]},{'job':'b','actions':[op('y'),w(1),go]},{'job':'c','actions':[op('z'),go]}]}); t=time.time()-t
+    assert t<1.8 and [o[:6] for o in out]==['Job a:','Job b:','Job c:'] and all('clicked Go' in o for o in out),(t,out)   # two 1s waits overlap
+    own={n:[e[2] for e in d.ev if e[0]==n and e[1]=='click'] for n in 'abc'}; assert own=={j.job.name:[j.job.windows[0][0]*10+1] for j in sv.jobs.values()},(own,d.ev)
+    assert 'clicked Go' in sv.call('do',{'job':'b','actions':[go]})[0] and d.ev[-1][0]=='b' and 'y.exe' in sv.call('read_screen',{'job':'b'})[0]
+    assert 'declined' in sv.call('do',{'job':'b','actions':[{'op':'click','name':'Pay now'}]})[0] and sv.turn.n==0    # the rules still apply
+    assert 'no window yet' in sv.call('do',{'job':'new','actions':[go]})[0]
+    if scr: assert 0<[e[0] for e in d.ev if e[1]=='open'].index('b')
+sv,d=desk(); threading.Timer(.5,lambda: d.wins[1][1].append(I('Button','Late',rect=(0,0,2,2)))).start()   # one waits for a button, the other gets on
+out=sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),{'op':'click','name':'Late'}]},{'job':'b','actions':[op('y'),go]}]}); assert [e[0] for e in d.ev if e[1]=='click']==['b','a'],d.ev
+t=time.time(); assert 'Nothing called' in sv.call('do',{'job':'a','actions':[{'op':'click','name':'Nope'}]})[0] and time.time()-t<4
+threading.Timer(.3,sv.halt,('t',)).start(); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[w(4),go]},{'job':'c','actions':[op('z'),w(4),go]}]}); assert time.time()-t<1.5 and all('Stopped' in o for o in out),out
+sv.s.stop.clear(); assert 'stopped this job' in sv.call('do',{'job':'b','actions':[go]})[0]                  # b was idle, so it hears about it now
+assert 'b' not in sv.jobs and 'opened' in sv.call('do',{'job':'b','actions':[op('y')]})[0]
+sv.call('do',{'job':'d','actions':[op('q')]}); threading.Timer(.3,sv.cancel,('do',{'job':'b'})).start(); out=sv.call('do_together',{'jobs':[{'job':'b','actions':[w(3)]},{'job':'d','actions':[w(1),go]}]}); assert 'Stopped' in out[0] and 'clicked Go' in out[1] and not sv.s.stop.is_set(),out   # cancelling one leaves the other
+assert 'own name' in sv.call('do_together',{'jobs':[{'job':'a','actions':[]},{'job':'A','actions':[]}]})[0] and 'most' in sv.call('do_together',{'jobs':[{'job':str(i),'actions':[]} for i in range(6)]})[0]
+for i in range(8): sv.call('do',{'job':f'j{i}','actions':[op('x')]})
+assert len(sv.jobs)==h.MAX_JOBS and sv.turn.n==0
+sv,d=desk(); sv.call('do',{'job':'a','actions':[op('x')]}); outs=[]; ths=[threading.Thread(target=lambda: outs.append(sv.call('do',{'job':'a','actions':[w(2)]})[0])) for _ in range(2)]
+[x.start() for x in ths]; time.sleep(.4); sv.halt('t'); [x.join(3) for x in ths]; assert len(outs)==2 and all('topped' in o for o in outs),outs   # two calls for one job, then stop: no lock-up
+print('jobs ok')
