@@ -125,6 +125,16 @@ async def main():
                 await asyncio.sleep(1.2); d_=u.FindWindowW('#32770','Hands'); print('  asked:',bool(d_)); u.PostMessageW(d_,0x111,7,0)
             job=asyncio.create_task(no()); tx,d,_=await do({'op':'key','keys':'enter'}); await job; ok('apart: Tab to Buy now still asks','declined' in tx,tx[:200])
             tx,d,_=await do({'op':'click','name':'Secret'},{'op':'type','text':'x'}); ok('apart: password refused','password field' in tx,tx[:200])
+            fold=Path('del_test').resolve(); fold.mkdir(exist_ok=True); (fold/'essay.docx').write_text('x'); h.save_settings(screens=None,screen=0); subprocess.Popen(['explorer.exe',str(fold)]); await asyncio.sleep(4)
+            async def no3():
+                e=time.time()+12
+                while not u.FindWindowW('#32770','Hands') and time.time()<e: await asyncio.sleep(.2)
+                x=u.FindWindowW('#32770','Hands'); await asyncio.sleep(.3); u.PostMessageW(x,0x111,7,0); return bool(x)
+            outs=[]
+            for a_ in ([{'op':'click','name':'essay.docx'},{'op':'key','keys':'delete'}],[{'op':'click','name':'essay.docx'},{'op':'type','text':'','clear':True}]):
+                job=asyncio.create_task(no3()); tx,_,_=await do(*a_); outs.append((await job,tx[:220]))
+            ok('deleting files always asks',all(o[0] and 'declined' in o[1] for o in outs) and (fold/'essay.docx').exists(),outs)
+            [u.PostMessageW(x,0x10,0,0) for x in pc.all() if pc.info(x).title.startswith('del_test')]; h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(1.5); pc.focus(me); await asyncio.sleep(.5); report(0)
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
             async def no2():
                 e=time.time()+20
@@ -151,7 +161,7 @@ async def main():
             tx,_,_=await call('do_together',{'jobs':[{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Pay page','seconds':15},{'op':'click','name':'Buy now'}]},{'job':'sums','actions':[{'op':'click','name':'7'}]}]}); await job; ok('apart: a job still asks before Buy now','declined' in tx and 'clicked 7' in tx,tx[:500])
             run[0]=False; h.save_settings(screens=None,screen=0)
     t=time.time(); ok('bar closes after Claude',await wait(lambda: not bar(),70),f'{time.time()-t:.0f}s')
-async def guard(): await asyncio.wait_for(main(),540)
+async def guard(): await asyncio.wait_for(main(),600)
 try: asyncio.run(guard())
 except BaseException as e:
     bad+=1; x=e

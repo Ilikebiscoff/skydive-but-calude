@@ -536,6 +536,12 @@ class Hands:
             raise Refused("Running commands is blocked. Use open for apps.")
         if "\n" in text and f and f.kind not in TYPING:
             raise Refused("No text box is selected. Click one first.")
+        if not f and self.s.apart:  # nothing clicked yet: it will use the window's only box, if there's one
+            boxes = [i for i in self.pc.scan(win.hwnd) if i.kind in ("Edit", "Document") and not i.password]
+            f = boxes[0] if len(boxes) == 1 else None
+        if (a.get("clear") or "\n" in text) and not (f and f.kind in TYPING):
+            # Outside a text box, this would select everything (files, emails, cells) and wipe it.
+            self.confirm_delete(win)
         if f:
             l, t, r, b = f.rect
             self.tell("Typing", (l + min(24, (r - l) // 2), t + min(16, (b - t) // 2)))
@@ -570,12 +576,16 @@ class Hands:
                              "It could spend money, delete something or grant access.")
                 if not self.s.apart:
                     self.pc.focus(win.hwnd)
-        if key == "delete" and "shift" in mods:
-            self.confirm(f"Let Claude permanently delete what's selected in {win.title[:60]}?")
-            if not self.s.apart:
-                self.pc.focus(win.hwnd)
+        deletes = key == "delete" or (key == "d" and "ctrl" in mods and win.exe == "explorer.exe")
+        if deletes and ("shift" in mods or not (f and f.kind in TYPING)):
+            self.confirm_delete(win)
         self.pc.press(mods, key, win.hwnd, bool(a.get("real")))
         return f"pressed {a['keys']}"
+
+    def confirm_delete(self, win):
+        self.confirm(f"Let Claude do something in {win.title[:60]} that could delete what's selected there?")
+        if not self.s.apart:
+            self.pc.focus(win.hwnd)
 
     def op_scroll(self, a):
         win = self.pc.front()
@@ -3270,6 +3280,7 @@ def extension(uv):
             "args": ["run", "--script", str(Path(__file__).resolve()), "--mcp"]}},
         "tools": [{"name": n, "description": d} for n, d in (
             ("read_screen", "List what's on screen"), ("do", "Click, type, open apps and more"),
+            ("do_together", "Do several things at once"),
             ("look", "Take a screenshot"), ("show", "Point things out on screen"),
             ("use_screen", "Choose which monitor Claude uses"))],
         "compatibility": {"platforms": ["win32"]}}

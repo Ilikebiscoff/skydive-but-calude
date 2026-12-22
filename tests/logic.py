@@ -60,7 +60,12 @@ p.foc=I('Edit','P',password=True); assert 'password' in do(H,{'op':'key','keys':
 p.foc=I('Edit','Address',value='cmd /c x'); assert 'blocked' in do(H,{'op':'key','keys':'enter'}); p.foc=None; assert 'blocked' in do(H,{'op':'key','keys':'win+r'})
 for exe in ('powershell.exe','bitwarden.exe','claude.exe'): p.win=h.Window(4,exe,'x',''); p.ev.clear(); assert 'blocked' in do(H,{'op':'type','text':'x'}) and not p.ev
 p.win=h.Window(5,'chrome.exe','L',''); p.foc=I('Edit','P',password=True); assert 'password' in do(H,{'op':'type','text':'x'}); p.foc=I('Button','Go'); assert 'text box' in do(H,{'op':'type','text':'a\nb'}); p.foc=None; assert not p.ev
-do(H,{'op':'type','text':'','clear':True}); assert p.ev==[('key',['ctrl'],'a'),('key',[],'delete')]
+p.win=h.Window(3,'explorer.exe','Documents','')   # nothing may be deleted without asking
+for f_ in (I('ListItem','essay.docx'),None):
+    for a in ({'op':'type','text':'','clear':True},{'op':'type','text':'x','clear':True},{'op':'key','keys':'delete'},{'op':'key','keys':'ctrl+d'},{'op':'key','keys':'shift+delete'}):
+        p.foc=f_; p.ev.clear(); assert 'declined' in do(H,a) and not p.ev,(a,p.ev)
+p.win=h.Window(5,'chrome.exe','L',''); p.foc=I('Edit','Name'); do(H,{'op':'key','keys':'delete'}); assert p.ev==[('key',[],'delete')]; p.ev.clear()   # but in a text box it's just typing
+do(H,{'op':'type','text':'','clear':True}); p.foc=None; assert p.ev==[('key',['ctrl'],'a'),('key',[],'delete')]
 assert 'ValueError' in do(H,{'op':'key','keys':'tab'},{'op':'scroll','amount':'x'}) # bad input keeps what was done
 assert h.parse_keys('ctrl++')==(['ctrl'],'+') and h.parse_keys('Ctrl + PgDn')==(['ctrl'],'pagedown') and h.parse_keys('+')==([],'+')
 H.run('look',{}); p.ev.clear(); do(H,{'op':'click','x':100,'y':50}); assert p.ev==[('click',100,100)]

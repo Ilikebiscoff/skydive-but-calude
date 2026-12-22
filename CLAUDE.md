@@ -69,6 +69,8 @@ because an older exe updates itself.
 
 - The speech model often leaves out full stops, so "While I talk" takes a pause as the end of a
   sentence (`Ears.punctuate`). Test it with real audio: typed-in sentences hid this in 2.5.
+- Delete, and "clear" (Ctrl+A, Delete), wiped whatever was selected when no text box had the focus, such
+  as files in Explorer. Both now ask unless a text box is known to have it (`confirm_delete`).
 - **Never print to stdout in `--mcp`.** It's Claude's pipe.
 - **Load big libraries before `mcp.run()`.** Importing one later, while another thread reads stdin,
   froze the server on Windows. `frozen.log` shows where a call is stuck after 20 seconds.
