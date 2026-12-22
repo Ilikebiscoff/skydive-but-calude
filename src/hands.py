@@ -1115,6 +1115,7 @@ class PC:
         self.yours = None                         # the window you were using
         self.UIA = None
         self.apps = None
+        self.before = {}   # the windows that were open when each of those jobs began waiting
         self.pending = {}  # what each job is waiting to see open: {job: (its app's name, or None, its browser)}
         self.job, self.taken = None, set()  # the job being done, and windows other jobs are using
 
@@ -1956,6 +1957,8 @@ class PC:
             time.sleep(0.03)
         log("borrowed the mouse and keyboard")
         spot, was = self.w.POINT(), self.u.GetForegroundWindow()
+        if was and was != hwnd and self.opening(was):
+            was = self.yours
         self.u.GetCursorPos(self.c.byref(spot))
         if was == hwnd or (was and self.here(was) and self.menu_open()):  # part-way through a menu, which can't lose the focus
             was = self.yours
@@ -1993,11 +1996,17 @@ class PC:
     def menu_open(self):
         return any(self.info(h).cls == "#32768" for h in self.all())
 
+    def opening(self, hwnd):
+        """Has this window appeared while a job waits for its app? Then it's probably the job's, not yours."""
+        return any(hwnd not in had for had in list(self.before.values()))
+
     def hand_back(self, final=False):
         """If a window on Claude's screen came to the front, give the focus back to yours."""
         if not self.s.apart:
             return False
         h = self.u.GetForegroundWindow()
+        if h and self.opening(h):
+            return False  # a job's new window, not in its place yet
         if h and not self.here(h):
             self.yours = h  # you're in this one
         elif h and self.yours and self.u.IsWindow(self.yours) and self.pid(h) not in self.ours() \
@@ -2027,7 +2036,7 @@ class PC:
         for h in self.all():
             i = self.info(h)
             stem = i.exe.removesuffix(".exe")
-            if h in self.taken:
+            if h in self.taken or self.opening(h):  # another job's, or about to be
                 continue
             if self.workable(h) and (stem == want.replace(" ", "") or i.title.lower() == want
                                      or i.title.lower().endswith("- " + want)):
@@ -2092,7 +2101,7 @@ class PC:
     def arriving(self, app, exe, before, had):
         """Wait for what a job has just opened, and tell it apart from what other jobs are opening."""
         job, start, waiting = self.job, time.time(), (app, exe)
-        self.pending[job] = waiting
+        self.pending[job], self.before[job] = waiting, had
         try:
             while (passed := time.time() - start) < SLOW_START:
                 new = [h for h in self.all() if h not in had and h not in self.taken and self.workable(h)]
@@ -2109,6 +2118,7 @@ class PC:
             return None if self.s.apart or not app else self.brought_forward(before)
         finally:
             self.pending.pop(job, None)
+            self.before.pop(job, None)
 
     def brought_forward(self, before):
         h = self.u.GetForegroundWindow()
