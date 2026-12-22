@@ -103,7 +103,9 @@ POLITE = re.compile(r"^\W*((um|uh|okay|ok|hey|so|now|please|claude|just|and|then
                     r"would you|i want you to)\b\W*)+|(\W+(please|for me|now|thanks|thank you))*\W*$", re.I)
 MEDIA = {"mute": 0xAD, "down": 0xAE, "up": 0xAF, "next": 0xB0, "back": 0xB1, "pause": 0xB3}
 SAID_KEYS = {"go back": "alt+left", "go forward": "alt+right", "new tab": "ctrl+t", "open a new tab": "ctrl+t",
+             "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab", "refresh": "ctrl+r", "refresh the page": "ctrl+r",
              "copy": "ctrl+c", "paste": "ctrl+v", "undo": "ctrl+z", "select all": "ctrl+a", "save": "ctrl+s"}
+WEB_KEYS = {"alt+left", "alt+right", "ctrl+t", "ctrl+tab", "ctrl+shift+tab", "ctrl+r"}  # these mean other things elsewhere
 CLAUDE_BUSY = re.compile(r"^\W*stop( (response|responding|generating|claude))?\W*$", re.I)  # its Stop button
 # Words that mean "look where my mouse is", but not "this evening" or "tell Sam that I'm late".
 POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month|year|time)\b)|these|those)\b|"
@@ -935,6 +937,8 @@ class Instant(Hands):
             if len(hits) != 1:
                 raise Refused("It isn't clear what to click.")
             a = {"op": "click", "id": hits[0]}
+        if a["op"] == "key" and a["keys"] in WEB_KEYS and self.pc.target().exe not in BROWSERS:
+            raise Refused("That key does something else outside a browser.")
         return self.act(a)
 
 

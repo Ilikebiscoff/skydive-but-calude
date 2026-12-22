@@ -164,6 +164,7 @@ def no(a):
     except h.Refused: assert not q.ev and not q.asked; return True
 q.asked=[]; q.items.append(I('Button','Search',rect=(50,0,60,10))); assert no({'op':'click','name':'search'})   # two of them
 assert no({'op':'click','name':'delete playlist'}) and no({'op':'click','name':'nope'})   # it never asks: that's for Claude
+assert no({'op':'key','keys':'ctrl+t'}); q.ev.clear(); q.win=h.Window(1,'chrome.exe','A',''); h.Instant(q,s_).go({'op':'key','keys':'ctrl+t'}); assert q.ev==[('key',['ctrl'],'t')]   # a new tab only in a browser
 q.win=h.Window(4,'powershell.exe','x',''); assert no({'op':'key','keys':'ctrl+v'}); s_.stop.set(); q.win=h.Window(1,'a.exe','A',''); assert no({'op':'media','keys':'up'})
 print('live ok')
 # server rules with a stand-in lock
