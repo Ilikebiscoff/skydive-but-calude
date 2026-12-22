@@ -87,7 +87,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.18"
+VERSION = "2.19"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -118,8 +118,12 @@ SHOT_WIDTH = 1280
 MAX_ITEMS = 220
 SLOW_START = 30              # seconds an agent gives an app to open its window, while the others carry on
 LONGEST = (15, 45)           # the longest one `wait` can be, in seconds: without a name, and for a name
+DEAD_CLICK = 12              # seconds with no change at all after a click before Claude is told it may not have worked
+SHARE = 8                    # seconds one agent can hold Claude up while another has nothing to do
 KEEP_UP = 4                  # seconds do_together waits for the rest once the first job is done
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
+BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting|saving|buffering|installing|updating|"
+                  r"downloading|launching|please wait|just a moment)\b", re.I)  # it isn't ready yet
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
@@ -199,6 +203,13 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.19", ["Much less waiting: this version is all about speed.",
+              "Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
+              "Several agents at once: a click that's ready goes first, and a video playing in one window doesn't slow the others.",
+              "Buttons in games are found quicker, and so are ones you call by part of their name.",
+              "Pauses end as soon as the screen is ready, instead of always taking the full time.",
+              "If a click does nothing, Claude finds out in 12 seconds, not 45. And one slow job no longer holds up the others.",
+              "It never learns from web pages, chats or email, and it all stays on this PC. Turn it off, or have it forget: My apps."]),
     ("2.18", ["Games: Hands reads the words in a game where it can, so Claude can click a button like \"Singleplayer\" or wait for it.",
               "Results from a game come with a small picture, so Claude can see where it's got to.",
               "When you ask for separate things, like a video and a game, Hands tells Claude to use agents.",
@@ -257,6 +268,7 @@ STATUS = HOME / "status.json"    # server -> bar: what Claude is doing
 MARKS = HOME / "marks.json"      # server -> bar: things to draw on screen
 CURSORS = HOME / "cursors.json"  # server -> bar: where each job is, and what it's doing
 POINT = HOME / "point.json"      # bar -> server: what you were pointing at
+LEARNED = HOME / "learned.json"  # what each button in your apps led to, so Claude can plan ahead
 OPEN = HOME / "open.json"        # the Start menu shortcut -> bar: open the pop-up
 SETUP_LOG = HOME / "setup.log"
 READY = HOME / "ready"           # setup has finished, so Hands.exe can go straight to the pop-up
@@ -272,10 +284,12 @@ Claude's own computer use, which is slower and lacks the user's Stop button and 
 the user's voice start with "Use the Hands tools:"; if one doesn't need the PC, just answer it. Be quick:
 - Start with `read_screen`, or go straight to `do` if you know what to do.
 - Put as many steps as you can predict into one `do` call. Click by visible `name` when you \
-haven't seen the next screen yet; it waits for that name to appear. `do` returns what changed, \
+haven't seen the next screen yet; it waits for that name to appear, so don't put a `wait` before it unless it's slow to load. `do` returns what changed, \
 so you rarely need `look`.
 - Plan the whole run of clicks before you start. For several in a row in one window, like buttons on a \
 calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "8", "Equals"].
+- "Last time" in a result says what a button or shortcut led to before. Use it to plan the whole run and send every \
+step in one `do`, clicking by `name`, without looking in between. If it's different this time, go by what's on screen.
 - To see the screen, use the cheapest thing that will do: what `do` returned, then `read_screen` with \
 `find` for one thing, then all of `read_screen`, then `look` for pictures and layout.
 - When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
@@ -475,10 +489,12 @@ class Hands:
         self.pc, self.s = pc, shared
         self.ids, self.next_id = {}, 1
         self.items, self.lines, self.hwnd = {}, {}, None
+        self.app = ""  # which app that is, for what's been learned about it
         self.dirty = True
         self.shot = None  # (left, top, scale, width, height)
         self.pictured = None  # the window that was a picture of, unless it was the whole screen
         self.pressed = 0  # when the last click or key was
+        self.shown = 0    # when Claude was last told what's on screen
         self.more, self.seen = 0, None
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
@@ -488,6 +504,12 @@ class Hands:
         self.clicked = ""        # what it says where Claude last clicked in a picture
         self.no = self.over = 0  # the call it's on, and the call in which Claude dropped everything before
         self.running, self.used = threading.Lock(), time.time()
+        self.before = None       # what was on screen before the last action, or when Claude last saw it. (): anything's new
+        self.want = ""           # the name it's looking for, so a picture needn't be read any further once that's found
+        self.then = None         # the action after this one
+        self.last = ""           # the last thing clicked
+        self.arrived = None      # the window, if it has just been read and shows what was expected
+        self.led = None          # the click whose result is still to be learned: (app, key, name, what was there before)
         self.agreed = None       # the question the user has just said yes to, and what it was about
 
     # ----- reading the screen -----
@@ -498,6 +520,7 @@ class Hands:
             raise Refused("Reading this app is blocked.")
         if win.hwnd != self.hwnd:
             self.ids, self.lines, self.hwnd = {}, {}, win.hwnd
+            self.app = app_key(win)
             self.blind_since, self.clicked = 0.0, ""
         count, items = collections.Counter(), {}
         found = self.pc.scan(win.hwnd)
@@ -520,7 +543,7 @@ class Hands:
     def describe(self, full=False):
         """The screen as text, or just what changed since Claude last saw it."""
         old = {} if full else self.lines
-        win = self.scan()
+        win, self.arrived = self.arrived or self.scan(), None
         if win.hwnd != self.seen:
             old, self.seen = {}, win.hwnd
         new = {}
@@ -531,7 +554,7 @@ class Hands:
             elif it.value:
                 line += f" = {clean(it.value, 160)!r}"
             new[n] = line
-        self.lines = new
+        self.lines, self.before = new, self.sight(win)
         head = f"Window: {clean(win.title)} ({win.exe})\n"
         words = [v for k, v in new.items() if self.items[k].kind == "Words"]
         if words:
@@ -545,11 +568,113 @@ class Hands:
         gone = [k for k in old if k not in new]
         if not old or len(changed) > len(new) * 0.6:
             cut = f"\n({self.more} more not listed. Scroll, or look.)" if self.more else ""
-            return head + "\n".join(new.values()) + cut
+            return head + "\n".join(new.values()) + cut + self.ahead(self.items.values(), True)
         if not changed and not gone:
             return head + "No visible change."
         text = head + "Changed since last time:\n" + "\n".join(changed)
-        return text + (f"\nGone: {gone}" if gone else "")
+        return text + (f"\nGone: {gone}" if gone else "") + self.ahead(
+            [it for k, it in self.items.items() if old.get(k) != new[k]])
+
+    # ----- learning what leads to what -----
+    def sight(self, win):
+        """What's on screen, to tell if it has changed. Without numbers, so a clock or a timer doesn't count."""
+        return win.hwnd, frozenset(n for i in self.items.values() if (n := (fold if self.drawn else plain)(
+            re.sub(r"\d", "", i.name))))
+
+    @staticmethod
+    def alike(a, b):
+        """The same screen? A moving picture reads a little differently each time."""
+        return a[0] == b[0] and len(a[1] ^ b[1]) <= 0.2 * len(a[1] | b[1])
+
+    def pausing(self, a):
+        """`wait` without a name: up to that long, but no longer than it takes the screen to change and settle."""
+        start, seconds = time.time(), min(float(a.get("seconds", 0.5)), LONGEST[0])
+        before, then, last, since, part = self.before, self.then or {}, None, start, []
+        want = plain(then.get("name") or "") if then.get("op") in ("click", "type", "wait") else ""
+        look = before is not None and not a.get("exact") and seconds > 1
+        while time.time() - start < seconds:
+            self.check_stop()
+            if look and not self.pc.menu_open() and not self.questioned():
+                try:
+                    if self.job and not self.s.apart and self.pc.buried(self.pc.target().hwnd):
+                        raise Refused("behind another job's")  # not worth bringing forward only for this
+                    win = self.scan()
+                    now, at = self.sight(win), time.time()
+                    # A percentage that's going up is something loading. One that isn't is only the zoom
+                    sums = [i.name for i in self.items.values() if re.search(r"\d ?%", i.name)]
+                    if not last or not self.alike(now, last) or sums != part:
+                        last, since, part = now, at, sums
+                    calm, names = at - since, [plain(i.name) for i in self.items.values()]
+                    if (before == () or not self.alike(now, before)) and not any(BUSY.search(n) for n in names):
+                        if want and want in names:
+                            if calm >= 0.3:
+                                return "waited"
+                        elif not want and calm >= (1 if len(names) >= 3 else 2.5) and not (self.drawn and self.blind):
+                            return "waited"
+                except Refused:
+                    last = None
+                self.dirty = True
+            yield True
+            time.sleep(0.05 if not self.job else 0.02)
+        return "waited"
+
+    def dead(self, waited):
+        """Has nothing at all changed since the last click? Then waiting for what it should have opened may be no use."""
+        return waited > DEAD_CLICK and self.before and self.before[0] == self.hwnd and self.pressed > self.shown and \
+            len(self.before[1]) >= 2 and self.sight(Window(self.hwnd))[1] == self.before[1]
+
+    def about_to(self, kind, name):
+        """This is about to be pressed. Remember what's on screen now, to see what it changes."""
+        self.learn()  # what the last one led to, now that this has been found
+        self.before = None if self.dirty else self.sight(Window(self.hwnd))
+        there, key = {plain(i.name) for i in self.items.values()}, plain(name)
+        if self.dirty:  # not read since the last click, but what that leads to may be known
+            known = LESSONS.of(self.app).get(self.last)
+            there = there | {plain(n) for n in known["shows"]} if known and not known["odd"] else None
+        self.last = key
+        if there is not None and not self.drawn and kind in LEARN and ordinary(name) and key not in LEAVING \
+                and settings().get("learn", True):
+            self.led = self.app, key, clean(name.split("\t")[0], 40), there
+
+    def learn(self, settled=False):
+        led, self.led = self.led, None
+        if not led or self.dirty or self.drawn or self.app != led[0]:
+            return
+        app, key, name, before = led
+        LESSONS.add(app, key, name, [i.name for i in self.items.values() if i.kind in LEARN | {"Edit"} and not i.password
+                                     and ordinary(i.name) and plain(i.name) not in before], settled)
+
+    def expected(self):
+        """Has the last click already led to everything it did last time? Then there's no need to wait and see."""
+        self.arrived = None
+        then = LESSONS.of(self.led[0]).get(self.led[1]) if self.led else None
+        if not then or then["odd"] or len(then["shows"]) < 2:
+            return False
+        try:
+            win = self.scan()
+        except Refused:
+            return False
+        names = {plain(i.name) for i in self.items.values()}
+        if self.drawn or self.app != self.led[0] or not {plain(n) for n in then["shows"]} <= names:
+            return False
+        self.arrived = win
+        return True
+
+    def ahead(self, items, full=False):
+        """What the things on this list led to last time. It came from the screen, so it stays inside <screen>."""
+        known = LESSONS.of(self.app) if settings().get("learn", True) else {}
+        here, out = {plain(i.name) for i in self.items.values()}, []
+
+        def after(key, deep):
+            names = [n for n in known[key]["shows"] if plain(n) not in here] if key in known and known[key]["odd"] < 2 else []
+            return ", ".join(clean(n, 40) + (f" ({more})" if deep and plain(n) != key and (
+                more := after(plain(n), False)) else "") for n in names[:10 if deep else 5])
+        for key in dict.fromkeys([plain(i.name) for i in items if i.kind in LEARN] + [
+                k for k in known if full and k not in here and SHORTCUT.match(k)]):
+            then = after(key, True)
+            if then:
+                out.append(f"{clean(known[key]['name'], 40)}: {then}")
+        return "\nLast time, these led to:\n" + clip("\n".join(out[:15]), 900) if out else ""
 
     @staticmethod
     def picture(items):
@@ -575,7 +700,7 @@ class Hands:
                 self.pc.come_forward()
             except Refused:
                 pass
-        words = self.pc.words(win.hwnd, self.dirty, self.check_stop)
+        words = self.pc.words(win.hwnd, self.dirty, self.check_stop, self.want)
         self.blind = "" if words is not None else self.blind
         return words
 
@@ -644,6 +769,14 @@ class Hands:
         seen = [] if word else self.glance()
         return ["\n".join([text, *seen[:1]]), *seen[1:]]
 
+    def scan_for(self, want):
+        """Read the screen, but only until this name is found. (A "Yes" needs all of it: what is the box asking?)"""
+        self.want = "" if GENERIC.match(want) or fold(want) in GENERIC_WORDS or want == "no" else want
+        try:
+            return self.scan()
+        finally:
+            self.want = ""
+
     def find(self, name, wait=None, title=False):
         """Find something by its visible name, waiting for it to appear. With `title`, a game's own title will do."""
         wait = self.patience if wait is None else min(wait, self.patience) if self.job else wait
@@ -654,7 +787,7 @@ class Hands:
         while True:
             self.check_stop()
             try:
-                win = self.scan()
+                win = self.scan_for(want)
             except Refused:  # a launcher has gone and its game isn't up yet
                 if not title or time.time() - start > wait:
                     raise
@@ -663,14 +796,17 @@ class Hands:
             if title and self.drawn and word.search(win.title.lower()):
                 return None
             # A looser match has to wait a moment, in case the exact one is about to appear. That's
-            # less likely once the screen has stopped changing.
+            # less likely once the screen has stopped changing, or if nothing has been pressed for a while.
             now = [(i.kind, i.name) for i in self.items.values()]
-            best = self.seek(want, word, time.time() - start >= min(0.3 if now == was else 0.8, wait / 2))
+            calm = 0 if self.pressed < self.shown and win.hwnd == self.seen and not self.drawn else 0.3
+            best = self.seek(want, word, time.time() - start >= min(calm if now == was else 0.8, wait / 2))
             was = now
             if best:
                 return best
             if time.time() - start > wait or self.hopeless(want, win):
                 raise self.missing(name)
+            if title and self.dead(time.time() - start):
+                raise self.nothing(time.time() - start)
             self.breathe()
             time.sleep(0.05)
 
@@ -951,11 +1087,9 @@ class Hands:
             if a.get("name"):
                 self.find(a["name"], min(float(a.get("seconds", 5)), LONGEST[1]), title=True)
             else:
-                end = time.time() + min(float(a.get("seconds", 0.5)), LONGEST[0])
-                while time.time() < end:
-                    self.check_stop()
+                for _ in self.pausing(a):
                     self.breathe()
-                    time.sleep(0.05)
+                    yield True
             return f"found {clean(a['name'])}" if a.get("name") else "waited"
         while self.job and op not in ("open", "url") and self.questioned():  # or it could answer that by mistake
             self.check_stop()
@@ -967,6 +1101,8 @@ class Hands:
             self.confirm(f"Claude has done {STEP_LIMIT} actions on this. Let it carry on?")
             self.s.steps = 0
         self.s.steps += 1
+        if op not in ("click", "key"):  # anything else changes the screen too, so what's learned would be muddled
+            self.learn()
         fn = getattr(self, f"op_{op}", None)
         if not fn:
             raise Refused(f"Unknown action: {op}")
@@ -976,6 +1112,8 @@ class Hands:
         self.dirty = True
         if op in ("click", "key"):
             self.pressed = time.time()
+        else:
+            self.led, self.before = None, () if op in ("open", "url") else None
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
@@ -1003,8 +1141,10 @@ class Hands:
 
     def op_click(self, a, tries=3):
         self.aim(a)
+        began = time.time()
         win = self.pc.front()
         it, (x, y) = self.locate(a)
+        found = time.time()
         win = self.pc.front()  # it may be in a box that has only just opened
         if not inside(self.s.box, x, y):
             raise Refused("That's on a screen the user told you not to use.")
@@ -1052,7 +1192,8 @@ class Hands:
                 if not alike():
                     raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
-        if says and not self.pc.still(win.hwnd, says.rect):  # it has changed since it was read
+        if says and not self.pc.still(win.hwnd, says.rect) and not (
+                not reads and self.pc.says(win.hwnd, says, self.check_stop)):  # it has changed since it was read
             self.dirty = True
             self.scan()
             if not alike():  # so start again, with all the rules
@@ -1060,6 +1201,12 @@ class Hands:
                     raise Refused("The picture keeps changing. Look at it again.")
                 return self.op_click(a, tries - 1)
         self.tell(f"Clicking {called}", (x, y))
+        if time.time() - began > 0.7 and not why:  # for problem reports: what was slow?
+            self.log(f"a slow click: {found - began:.1f}s to find it, {time.time() - found:.1f}s to check it")
+        if it and a.get("button", "left") == "left":
+            self.about_to(it.kind, it.name)
+        else:
+            self.led, self.before = None, None if self.dirty else self.sight(Window(self.hwnd))
         self.clicked = self.labels(x, y) if drawn else ""
         self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
                       bool(a.get("real")), self.check_stop, HOLD if drawn else 0)
@@ -1143,6 +1290,9 @@ class Hands:
         deletes = key == "delete" or (key == "d" and "ctrl" in mods and win.exe == "explorer.exe")
         if deletes and ("shift" in mods or not (f and f.kind in TYPING)):
             self.confirm_delete(win)
+        self.led, self.before = None, None if self.dirty or self.hwnd != win.hwnd else self.sight(win)
+        if SHORTCUT.match("+".join([*mods, key])) and self.hwnd == win.hwnd:
+            self.about_to("Button", "+".join([*mods, key]))
         self.pc.press(mods, key, win.hwnd, bool(a.get("real")))
         return f"pressed {a['keys']}"
 
@@ -1176,10 +1326,7 @@ class Hands:
         op, name = a.get("op"), a.get("name")
         start = time.time()
         if op == "wait" and not name:
-            while time.time() - start < min(float(a.get("seconds", 0.5)), LONGEST[0]):
-                self.check_stop()
-                yield True
-            return "waited"
+            return (yield from self.pausing(a))
         if op not in ("wait", "click", "type") or not name or a.get("id") is not None:
             return None
         if op != "wait" and self.quick(a):
@@ -1191,7 +1338,7 @@ class Hands:
         while want and not self.pc.menu_open():  # another job would close an open menu
             self.check_stop()
             try:
-                win = self.scan()
+                win = self.scan_for(want)
                 if op == "wait" and word.search(win.title.lower()):
                     return f"found {clean(name)}"
             except Refused:  # a launcher has gone and its game isn't up yet
@@ -1206,8 +1353,15 @@ class Hands:
                 break
             if self.hopeless(want, win):
                 raise self.missing(name)
+            if op == "wait" and self.dead(waited):
+                raise self.nothing(waited)
             yield True
         return None
+
+    @staticmethod
+    def nothing(waited):
+        return Refused(f"Nothing has changed since the last click, {waited:.0f}s ago, so it may not have worked. Look at the "
+                       "screen: if it's still ready to click, click it again. If it's starting, wait again.")
 
     @staticmethod
     def each(actions):
@@ -1226,8 +1380,9 @@ class Hands:
     def steps(self, args):
         """Do the actions one by one. Each `yield` is a point where another job can have a go
         (True means this one is only waiting)."""
-        done, problem = [], ""
-        for a in self.each(args.get("actions") or []):
+        done, problem, todo = [], "", list(self.each(args.get("actions") or []))
+        for n, a in enumerate(todo):
+            self.then = todo[n + 1] if n + 1 < len(todo) else None
             try:
                 if a.get("op") == "stop" and done:
                     raise Refused("stop only works as the first step, so nothing was dropped.")
@@ -1264,8 +1419,15 @@ class Hands:
             self.pc.hand_back(final=True)
             who = "part-way, because you dropped it" if dropped and not self.stopped else "by the user"
             return [f"Stopped {who}. Done before that: {'; '.join(done) or 'nothing'}."]
-        self.pc.settle()
+        if not self.expected():
+            for _ in self.pc.settling(0.3 if self.drawn else 0.8):  # a game's picture may never go still
+                if self.job and not self.pc.menu_open():  # (another job would close it)
+                    yield True
+                else:
+                    time.sleep(0.04)
         text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
+        self.learn(settled=True)
+        self.shown = time.time()
         seen = self.glance()
         text = "\n".join([text, *seen[:1]])
         if self.pc.hand_back(final=True):
@@ -1415,6 +1577,91 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+LEAVING = set("cancel|close|ok|back|done|exit|no|yes|minimize|minimise|maximize|maximise|restore".split("|"))  # lead nowhere new
+FURNITURE = set("line up|line down|column left|column right|page up|page down|page left|page right|system|minimize|minimise|"
+                "maximize|maximise|restore|close|open menu|scroll up|scroll down".split("|"))  # in every window
+LEARN = {"Button", "MenuItem", "Tab", "CheckBox", "Radio", "ComboBox", "SplitButton"}  # never lists, text or links
+SHORTCUT = re.compile(r"((ctrl|alt|shift)\+)*(ctrl|alt)\+(shift\+)?\w$|f([1-9]|1[0-2])$")
+# Never learned from: web pages, and the apps with people's names on their buttons.
+PERSONAL = re.compile(r"whatsapp|telegram|signal|messenger|discord|slack|teams|skype|zoom|outlook|olk|mail|thunderbird|"
+                      r"phone|contacts|people|photos|bank|wallet|explorer|claude|^hands$|^python", re.I)
+
+
+def app_key(win):
+    """Which app a window belongs to, for learning. Empty if it's one to leave alone."""
+    exe = win.exe.lower()
+    name = win.title.split(" - ")[-1].strip() if exe == "applicationframehost.exe" else exe  # Windows' own frame, for many
+    return "" if not name or exe in BROWSERS or exe in NO_TOUCH | NO_LOOK or PERSONAL.search(name) or GAME.match(win.cls) \
+        else clean(name, 60).lower()
+
+
+def ordinary(name):
+    """A button's own name, not something of the user's, like a file, an address or a number."""
+    name = name.split("\t")[0].strip()
+    return plain(name) not in FURNITURE and 1 < len(name) <= 40 and len(name.split()) <= 5 and re.search(r"[^\W\d_]", name) and not re.search(
+        r"[@\\/]|\d{3}|\.\w{2,4}\b|https?:", name)
+
+
+def clip(text, limit):
+    """The whole lines that fit."""
+    return text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0]
+
+
+class Lessons:
+    """What each button in each app led to, kept in learned.json on this PC. Several Claude chats may share the file."""
+
+    def __init__(self):
+        self.apps, self.stamp, self.lock = {}, None, threading.Lock()
+
+    def load(self):
+        try:
+            stamp = LEARNED.stat().st_mtime_ns
+            if stamp != self.stamp:
+                data = json.loads(LEARNED.read_text(encoding="utf-8"))
+                self.apps = {a: {k: e for k, e in known.items() if isinstance(e.get("shows"), list) and "name" in e
+                                 and isinstance(e.get("odd"), int)} for a, known in data.items()}
+                self.stamp = stamp
+        except (OSError, ValueError, AttributeError):  # none yet, or you've had it forget them
+            self.apps, self.stamp = {}, None
+
+    def of(self, app):
+        with self.lock:
+            self.load()
+            return self.apps.get(app, {}) if app else {}
+
+    def add(self, app, key, name, shows, settled):
+        if not app:
+            return
+        with self.lock:
+            self.load()
+            known = self.apps.setdefault(app, {})
+            old = known.get(key)
+            shows = list(dict.fromkeys(clean(n.split("\t")[0], 40) for n in shows))[:12]
+            if not old and not shows:
+                return
+            was, odd = old["shows"] if old else [], old["odd"] if old else 0
+            if old and not set(was) & set(shows):  # somewhere else this time. Twice, and it isn't worth saying
+                odd = min(odd + 1, 3)
+            else:
+                odd = max(odd - 1, 0)
+            if not settled:  # it may still have been opening
+                shows = list(dict.fromkeys(shows + was))[:12] if set(was) & set(shows) else shows
+            entry = {"name": name, "shows": shows or was, "odd": odd}
+            if entry == old:
+                return
+            known.pop(key, None)
+            known[key] = entry  # the newest go last, so the oldest are dropped first
+            self.apps[app] = dict(list(known.items())[-80:])
+            self.apps[app] = self.apps.pop(app)
+            self.apps = dict(list(self.apps.items())[-60:])
+            try:
+                put_file(LEARNED, json.dumps(self.apps, ensure_ascii=False))
+                self.stamp = LEARNED.stat().st_mtime_ns
+            except OSError as e:
+                log(f"learned: {e}")
+
+
+LESSONS = Lessons()
 ALIKE = str.maketrans("058qvw", "osbgyu")  # what pixel letters get mistaken for
 PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d")  # one blocky letter read as two
 
@@ -2240,6 +2487,25 @@ class PC:
             return False
         return self.alike(box, was[:3], (now, l, t))
 
+    def says(self, hwnd, words, check=lambda: None):
+        """Does it still say just this, on its own and close up? Behind a game's button the picture may never stop moving,
+        and this is much quicker than reading the whole window again."""
+        from PIL import Image
+        l, t, r, b = words.rect
+        tall = b - t
+        box = overlap((l - tall, t - tall // 2, r + tall, b + tall // 2), self.client(hwnd))
+        if not self.reader or time.time() < self.rest or not box or any(overlap(box, p) for p in self.over(hwnd)):
+            return False
+        l, t, r, b = box
+        try:
+            img, k = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}), 3 if tall < 24 else 2
+            found = lines_of(self.recognise(img.resize((img.width * k, img.height * k), Image.BICUBIC), check), k, l, t)
+        except Refused:
+            raise
+        except Exception:
+            return False
+        return len(found) == 1 and fold(found[0].name) == fold(words.name)
+
     @staticmethod
     def alike(box, *pictures):
         """Is this place alike in both pictures, each (picture, left, top)?"""
@@ -2256,13 +2522,17 @@ class PC:
             concurrent.futures.wait([job], 0.02)
         return job.result()
 
-    def words(self, hwnd, fresh=True, check=lambda: None):
+    def words(self, hwnd, fresh=True, check=lambda: None, want=""):
         """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
-        tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
+        tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do. The second look is left out if
+        the first has found `want`."""
         from PIL import Image, ImageDraw, ImageOps
         if time.time() < self.rest:
             return None
         was = self.read.get(hwnd)
+        part = False
+        if was and was[5] and not (want and any(plain(i.name) == want for i in was[3])):
+            was, fresh = None, True  # that was only half a look
         if was and not fresh and time.time() < was[4]:
             return list(was[3])
         time.sleep(min(0.2, max(0, self.moved + 0.2 - time.time())))  # or it could be a picture of the window before
@@ -2275,21 +2545,25 @@ class PC:
             for p in self.over(hwnd):  # never read another window
                 ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
             if was and was[1:3] == (l, t) and was[0].size == img.size and was[0].tobytes() == img.tobytes():
-                found = was[3]
+                found, part = was[3], was[5]
             else:  # small letters read better bigger
                 k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
                 size = max(1, int(img.width * k)), max(1, int(img.height * k))
                 found = lines_of(self.recognise(img.resize(size, Image.BICUBIC), check), k, l, t)
                 clear = lambda i: not any(overlap(i.rect, f.rect) for f in found)  # noqa: E731
                 when, extra = self.second.get(hwnd, (0, []))
-                if fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
+                top = min((i.rect[1] for i in found), default=0)
+                part = bool(want) and any(plain(i.name) == want and i.rect[1] > top for i in found)  # (not a heading)
+                if part:
+                    extra = []
+                elif fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
                     # Light letters on something busy are often missed, so look again with only what's bright.
                     bright = ImageOps.invert(img.convert("L").point(lambda v: max(0, v - 120) * 2)).resize(size, Image.BICUBIC)
                     extra, when = lines_of(self.recognise(bright, check), k, l, t), time.time()
                 else:  # what that found last time, where it still looks the same
                     extra = [i for i in extra if self.alike(i.rect, was[:3], (img, l, t))]
                 extra = [i for i in extra if clear(i)]
-                self.second = {hwnd: (when, extra)}
+                self.second = {} if part else {hwnd: (when, extra)}
                 found = found + extra
         except Refused:  # they pressed Stop
             raise
@@ -2301,7 +2575,7 @@ class PC:
             return None
         self.unreadable, now = 0, time.time()
         self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
-        self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start))
+        self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start)), part
         return list(found)
 
     def close_up(self, hwnd, x, y, check=lambda: None):
@@ -2371,8 +2645,8 @@ class PC:
         m = self.area()
         return self._grab(m), m["left"], m["top"]
 
-    def area(self):
-        """The screen being worked on, in the form the screenshot library wants."""
+    def screen_box(self):
+        """The screen being worked on: left, top, right, bottom."""
         box = self.s.box
         if not box:
             every = screens()
@@ -2381,7 +2655,11 @@ class PC:
                 box = next((s for s in every if inside(s, (l + r) // 2, (t + b) // 2)), every[0])
             except Refused:  # nothing open: the main screen
                 box = every[0]
-        l, t, r, b = box
+        return box
+
+    def area(self):
+        """The same, in the form the screenshot library wants."""
+        l, t, r, b = self.screen_box()
         return {"left": l, "top": t, "width": r - l, "height": b - t}
 
     def _grab(self, box):
@@ -2390,9 +2668,20 @@ class PC:
         return Image.frombytes("RGB", g.size, g.bgra, "raw", "BGRX")
 
     def settle(self, limit=0.8):
-        """Wait until the screen stops changing, instead of a fixed pause."""
+        """Wait until the window stops changing, instead of a fixed pause."""
+        for _ in self.settling(limit):
+            time.sleep(0.04)
+
+    def settling(self, limit=0.8):
+        """The same in pieces, so another job's click can go in between."""
         from PIL import ImageChops, ImageStat
-        end, last, same, area = time.time() + limit, None, 0, self.area()
+        end, last, same = time.time() + limit, None, 0
+        try:  # only this window: a video playing in another one doesn't matter
+            box = overlap(self.rect(self.target().hwnd), self.screen_box())
+        except Refused:
+            box = None
+        l, t, r, b = box or self.screen_box()
+        area = {"left": l, "top": t, "width": r - l, "height": b - t} if r - l > 60 and b - t > 60 else self.area()
         while time.time() < end:
             try:
                 now = self._grab(area).resize((64, 36)).convert("L")
@@ -2404,7 +2693,7 @@ class PC:
             if same >= 2:
                 return
             last = now
-            time.sleep(0.04)
+            yield True
 
     # ----- acting -----
     def let_go(self, up):
@@ -4993,6 +5282,30 @@ def run_bar():
 STOPPED = "Stopped by the user. Do nothing more until they ask for something new."
 
 
+class Line:
+    """One thread that does things in turn. Like an interrupt, a job that's ready to click goes ahead of those only checking
+    whether something has appeared, but by no more than half a second, so they all get their go."""
+
+    def __init__(self):
+        self.waiting, self.count = queue.PriorityQueue(), itertools.count()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def submit(self, fn, *args, soon=True):
+        f = concurrent.futures.Future()
+        self.waiting.put((time.monotonic() + (0 if soon else 0.5), next(self.count), f, fn, args))
+        return f
+
+    def work(self):
+        while True:
+            *_, f, fn, args = self.waiting.get()
+            if f.set_running_or_notify_cancel():
+                try:
+                    f.set_result(fn(*args))
+                except BaseException as e:
+                    f.set_exception(e)
+            del f, fn, args  # (or it would keep the last one until the next arrives)
+
+
 class Call(concurrent.futures.Future):
     """One thing Claude has asked for, and how it ended."""
     count = itertools.count(1)
@@ -5011,7 +5324,7 @@ class Server:
 
     def __init__(self):
         self.s = Shared()
-        self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows UI work on one thread
+        self.pool = Line()  # Windows UI work on one thread
         self.hands = None
         self.stopped_at = self.last_call = 0.0
         self.told = False  # has Claude been told about the last stop?
@@ -5247,12 +5560,34 @@ class Server:
         try:
             if name == "do_together":
                 out = self.together(args.get("jobs") or [], c)
+            elif name == "do" and c.job and self.idle(c.job):
+                out = self.share(c, args)
             else:
                 self.follow(c, args)
                 out = c.result()
             return out if c.aside else [*self.meanwhile(), *out]
         finally:
             del self.calls[c.no]
+
+    def idle(self, job):
+        """Other jobs that Claude has just been working on, and that aren't doing anything."""
+        with self.jobs_lock:
+            return [n for n, j in self.jobs.items() if n != job and not j.running.locked() and not j.stopped
+                    and time.time() - j.used < 60]
+
+    def share(self, c, args):
+        """One job, while others have nothing to do: if it's slow, Claude can get on with them meanwhile."""
+        part = Call(c.halts, "do", args, c.job)
+        c.name, c.job, c.parts = "do_together", "", [part]
+        threading.Thread(target=self.follow, args=(part, args), daemon=True).start()
+        concurrent.futures.wait([part], SHARE)
+        if part.done():
+            return part.result()
+        with self.jobs_lock:
+            if not part.aside:
+                self.left[part.job] = part
+        return [f"Job {part.job}: still going. If another job isn't finished ({', '.join(self.idle(part.job)) or 'none'}), "
+                "carry on with that. Then use read_screen or do with this job name: that waits for it, and says how it went."]
 
     def follow(self, c, args):
         try:
@@ -5335,9 +5670,9 @@ class Server:
                 if before is c:  # already pushed aside itself, so it's still to be told about
                     self.left[job], before = c, None
             pieces = hands.pieces(name, args)
-            started = False
+            started = waiting = False
             while True:
-                over, out = self.pool.submit(self._call, self._piece, c, hands, pieces, started).result()
+                over, out = self.pool.submit(self._call, self._piece, c, hands, pieces, started, soon=not waiting).result()
                 if over:
                     if before and not before.done():  # it's waiting for its own go after this one
                         self.left[before.no] = before
@@ -5345,7 +5680,7 @@ class Server:
                         text = before.result()[0]
                         out = ["Before this: " + text.split("\n<screen>")[0] + "\nNow: " + out[0], *out[1:]]
                     return out
-                started = True
+                started, waiting = True, bool(out)
                 time.sleep(0.05 if out else 0)  # out: it's only waiting for something
         finally:
             hands.used = time.time()
@@ -5582,7 +5917,9 @@ def serve():
         button: Optional[Literal["left", "right"]] = None
         direction: Optional[Literal["up", "down"]] = None
         amount: Optional[int] = Field(None, description="scroll: 1 to 30")
-        seconds: Optional[float] = Field(None, description=f"wait: up to {LONGEST[0]}, or {LONGEST[1]} for a name")
+        seconds: Optional[float] = Field(None, description=f"wait: the most it can take, up to {LONGEST[0]}, or {LONGEST[1]} "
+                                         "for a name. It carries on as soon as the screen is ready")
+        exact: Optional[bool] = Field(None, description="wait: true only if the user asked for a delay of that long")
 
     class Track(BaseModel):
         job: str = Field(description='a short name for it, like "music"')
@@ -6213,6 +6550,11 @@ class App(Pane):
             b.pack_configure(padx=0)
             self.words(row, title, 11, gap=(5, 0))
             self.picks[kind] = b
+        self.choice(self.kinds, "Learn my apps", "Claude plans ahead from what each button did last time. Kept on this PC.",
+                    "learn", [("Off", False), ("On", True)], bool(settings().get("learn", True)))
+        row = self.row(self.kinds, (4, 0))
+        self.forgot = self.button(row, "Forget what it's learned", self.forget, side="right")
+        self.forgot.pack_configure(padx=0)
         self.show_picks()
         # Choosing one: type to narrow the list down, then click it or press Enter.
         tk, px = self.tk, self.px
@@ -6238,6 +6580,11 @@ class App(Pane):
         self.search.bind("<Down>", lambda e: self.step(1))
         self.search.bind("<Up>", lambda e: self.step(-1))
         self.button(self.row(f, (10, 0)), "Back", lambda: self.pick(None))
+
+    def forget(self):
+        LEARNED.unlink(missing_ok=True)
+        self.forgot.config(text="Forgotten")
+        self.root.after(2000, lambda: self.forgot.config(text="Forget what it's learned"))
 
     def show_picks(self):
         mine = my_apps()
@@ -6569,7 +6916,7 @@ class App(Pane):
             if now:
                 for key, value in (("talk", talking()), ("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
                                    ("pointing", bool(now.get("pointing", True))),
-                                   ("instant", bool(now.get("instant", True))),
+                                   ("instant", bool(now.get("instant", True))), ("learn", bool(now.get("learn", True))),
                                    ("screen", saved_screen())):
                     self.paint[key](value)
             if self.again.get():  # opened a second time
