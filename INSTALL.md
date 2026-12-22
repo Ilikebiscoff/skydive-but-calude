@@ -29,13 +29,17 @@ Open **Hands** from the Start menu for settings, help and the uninstaller.
 
 ## Already have it?
 
-Don't download it again. Hands updates itself:
+You shouldn't need to download it again. Hands updates itself:
 
 1. Quit Claude fully and open it again.
 2. Wait about a minute.
 3. Quit and reopen Claude once more.
 
 Open **Hands** from the Start menu. The version is in the bottom left corner.
+
+Still on the old version? Right-click the Claude icon near the clock and choose **Quit**. Then download
+[Hands.exe](https://github.com/Ilikebiscoff/skydive-but-calude/raw/main/Hands.exe) again, open it, and start Claude.
+It replaces an older version.
 
 ## If something goes wrong
 

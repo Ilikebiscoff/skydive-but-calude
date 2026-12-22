@@ -68,8 +68,9 @@ itself, because it's untrusted. `Hands.pointed()` checks it's still there before
 5. Only then push to `main`. **Every installed copy downloads main's Hands.bat and runs it.** The owner
    wants each finished version published there.
 
-If Launcher.cs changed, also commit the `Hands.exe` from `results/`. Otherwise it can stay as it is,
-because an older exe updates itself.
+Every release also needs the `Hands.exe` from that run's `results/`, because hands.py is packed inside it. An old
+exe on a PC that already has Hands doesn't update anything: 2.5 to 2.9 shipped with 2.4 inside, and it opened
+the old version.
 
 ## Rules to keep
 
