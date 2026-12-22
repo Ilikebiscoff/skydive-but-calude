@@ -10,12 +10,16 @@ set "APP=%DIR%\hands.py"
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 echo Starting Hands setup. A window will open in a moment...
 if not exist "%DIR%" mkdir "%DIR%"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$t=[IO.File]::ReadAllText($env:SELF); $i=$t.IndexOf('#==HANDS'+'-APP=='); if($i -lt 0){exit 1}; [IO.File]::WriteAllText($env:APP,$t.Substring($i))"
+powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:SELF); $i=$t.IndexOf('#==HANDS'+'-APP=='); if($i -lt 0){exit 1}; [IO.File]::WriteAllText($env:APP,$t.Substring($i))"
 if errorlevel 1 goto failed
 where uvw >nul 2>nul
 if not errorlevel 1 goto ready
 echo Installing uv, the tool that runs Hands...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+rem From its makers' page on PyPI (pypi.org/project/uv). Only this exact file is accepted.
+set "UV_FILE=https://files.pythonhosted.org/packages/bf/58/06a44d31faa6c149eb8ff52b5f8788a1a7ab49a99600d648c49c96d0f53d/uv-0.14.0-py3-none-win_amd64.whl"
+set "UV_SHA256=bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3"
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; $d=(New-Object Net.WebClient).DownloadData($env:UV_FILE); $h=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($d)).Replace('-',''); if($h -ne $env:UV_SHA256){Write-Host 'The download is not the file it should be, so it was not used.'; exit 1}; Add-Type -AssemblyName System.IO.Compression; $to=Join-Path $env:USERPROFILE '.local\bin'; [void][IO.Directory]::CreateDirectory($to); $z=New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(,$d))); foreach($e in $z.Entries){if($e.Name -match '^uv[wx]?\.exe$'){$i=$e.Open(); $o=[IO.File]::Create((Join-Path $to $e.Name)); $i.CopyTo($o); $o.Close(); $i.Close()}}"
+if errorlevel 1 goto failed
 where uv >nul 2>nul
 if errorlevel 1 goto failed
 :ready

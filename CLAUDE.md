@@ -68,12 +68,16 @@ itself, because it's untrusted. `Hands.pointed()` checks it's still there before
 5. Only then push to `main`. **Every installed copy downloads main's Hands.bat and runs it.** The owner
    wants each finished version published there.
 
+If `Launcher.cs` or the bat template changed, also push to the `scan` branch and read its log.
 Every release also needs the `Hands.exe` from that run's `results/`, because hands.py is packed inside it. An old
 exe on a PC that already has Hands doesn't update anything: 2.5 to 2.9 shipped with 2.4 inside, and it opened
 the old version.
 
 ## Rules to keep
 
+- The installers fetch one pinned uv file and check its SHA-256 before using it. Never go back to running a
+  script straight from the internet. To move to a newer uv, change the address and hash in both `Launcher.cs`
+  and `Hands.bat.template`. Push to `scan` to test the installers and scan them with Defender.
 - Ask first before spending money, deleting, installing or granting access (`RISKY`, `runs_code`).
   Never type into password fields. Never control terminals, Windows Settings or password managers
   (`NO_TOUCH`, `NO_LOOK`). Every new way of acting has to go through these checks.
