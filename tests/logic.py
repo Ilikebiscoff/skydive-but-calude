@@ -264,3 +264,21 @@ assert 'music: Deezer' in h.my_apps_text(); p.apps={'Music':'m'}; h.save_setting
 h.save_settings(apps={}); p.apps={}; assert opened('messages')==('url','https://web.whatsapp.com')
 assert [h.browser_name(x) for x in (r'C:\A\chrome.exe',r'C:\Opera GX\Launcher.exe',r'C:\Opera\opera.exe',r'C:\Games\launcher.exe','x.exe')]==['Google Chrome','Opera GX','Opera',None,None]
 print('my apps ok')
+# a countdown before anything is sent to someone, that Stop can cancel
+yes=['Send','Send now','Send message','Send \u202a(Ctrl-Enter)\u202c','Post','Reply','Reply all','Publish','Submit']; no=['Sender','Send to desktop','Sent','Posts','Send feedback settings','Post office opening times','Search','Repost history']
+assert all(h.SENDS.match(x) for x in yes),[x for x in yes if not h.SENDS.match(x)]; assert not [x for x in no if h.SENDS.match(x)],[x for x in no if h.SENDS.match(x)]
+def timed(H,*a): t=time.time(); out=do(H,*a); return out,time.time()-t
+H,p,s=new(); s.apart=False; h.save_settings(send_pause=.5); p.win=h.Window(1,'chrome.exe','Mail',''); p.items=[I('Button','Send',rect=(0,0,9,9)),I('Text','Send',rect=(0,20,9,29)),I('Button','Search',rect=(0,40,9,49))]
+o,d=timed(H,{'op':'click','id':1}); assert d>=.5 and 'clicked Send' in o and p.ev==[('click',4,4)] and not p.asked,(o,d,p.ev)
+o,d=timed(H,{'op':'click','name':'Search'}); assert d<.4
+p.ev.clear(); threading.Timer(.2,s.stop.set).start(); o,d=timed(H,{'op':'click','id':1}); assert d<.45 and not p.ev and 'top' in o,(o,d,p.ev); s.stop.clear()
+p.foc=I('Edit','Type a message'); assert timed(H,{'op':'key','keys':'enter'})[1]>=.5 and timed(H,{'op':'type','text':'a\nb'})[1]>=.5 and timed(H,{'op':'key','keys':'shift+enter'})[1]<.4 and timed(H,{'op':'type','text':'hi','enter':True})[1]>=.5
+p.foc=I('Edit','Search or type a URL'); assert timed(H,{'op':'key','keys':'enter'})[1]<.4 and timed(H,{'op':'key','keys':'ctrl+enter'})[1]>=.5
+p.foc=I('Button','Send'); assert timed(H,{'op':'key','keys':'space'})[1]>=.5; p.foc=None; p.win=h.Window(1,'whatsapp.exe','WhatsApp',''); p.foc=I('Edit',''); assert timed(H,{'op':'key','keys':'enter'})[1]>=.5
+h.save_settings(send_pause=0); assert timed(H,{'op':'key','keys':'enter'})[1]<.4; h.save_settings(send_pause='x')
+# your own rules, the shortcut, and clearing drawings
+assert h.my_rules_text()==''; h.save_settings(rules='  Keep it short.  '); assert h.my_rules_text().endswith('Keep it short.') and "can't turn off" in h.my_rules_text(); h.save_settings(rules=5); assert h.my_rules()==''; h.save_settings(rules='')
+assert h.popup_keys()=='Ctrl+Alt+H'; held=lambda *k: (lambda c: 0x8000 if c in k else 0); assert h.opens_popup('Ctrl+Alt+H',72,held(17,18)) and not h.opens_popup('Ctrl+Alt+H',72,held(17)) and h.opens_popup('F8',119,held()) and h.opens_popup('Ctrl+Shift+Space',32,held(17,16))
+h.save_settings(shortcut='F8'); assert h.popup_keys()=='F8'; h.save_settings(shortcut=['x']); assert h.popup_keys()=='Ctrl+Alt+H'
+box=h.Inbox(h.MARKS); assert 'Cleared' in H.run('show',{'marks':[]})[0] and box.get()=={'marks':[],'seconds':0}
+print('skydive ok')
