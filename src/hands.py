@@ -60,7 +60,7 @@ def settings():
     return {}
 
 
-WHISPER = settings().get("speech_model", "small.en")  # runs on this PC, so listening is free
+BEST = "large-v3-turbo"      # the speech model for a graphics card with room for it. They all run on this PC, for free
 SEND_AFTER = settings().get("send_after", 1.3)        # seconds of quiet before your words are sent
 LIVE_QUIET = settings().get("live_quiet", 6)          # "While I talk": seconds of quiet before the mic goes off
 MAX_JOBS = 5                 # things Claude can do at the same time, each in its own window
@@ -162,6 +162,19 @@ CHANGES = [
     ("2.6", ["Do several things at once, each in its own window."]),
     ("2.5", ["While I talk: Claude starts on each sentence while you're still speaking."]),
 ]
+# Speech models: where each comes from, its download, and the graphics memory it uses (both in GB). To use another
+# one, put its name in settings.json: {"speech_model": "medium.en"}.
+SPEECH = {BEST: ("mobiuslabsgmbh/faster-whisper-large-v3-turbo", 1.6, 1.6),
+          "small.en": ("Systran/faster-whisper-small.en", 0.5, 0.6), "base.en": ("Systran/faster-whisper-base.en", 0.2, 0.3)}
+# Names speech listens out for, before your own apps. Keep it short: it's read again for every phrase.
+NAMES = ["Claude", "YouTube", "MrBeast", "Minecraft", "singleplayer", "Spotify", "Discord", "Steam", "Roblox", "Netflix"]
+# Apps not worth listing, because they're ordinary words already or nobody says them out loud.
+DULL = re.compile(r"\b(uninstall|readme|read me|help|manual|documentation|website|support|settings|control panel|driver|"
+                  r"tools?|command|prompt|powershell|terminal|setup|updater?|diagnostics?|recovery|manager|viewer|editor|"
+                  r"about|release notes|scheduler|character map|snipping|sdk|runtime|redistributable|configuration|administrative|x64|x86|64-bit|32-bit)\b|"
+                  r"^(access|calculator|calendar|camera|clock|excel|feedback hub|file explorer|get started|mail|maps|"
+                  r"media player|movies & tv|news|notepad|office|paint|people|photos|phone link|run|sound recorder|"
+                  r"tips|to do|weather|word|wordpad)$", re.I)
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -2476,6 +2489,74 @@ class Named:
 # =====================================================================
 # Ears: speech to text on this PC
 # =====================================================================
+def graphics_memory():
+    """(free, total) GB on the NVIDIA card, as its driver tells it, or (0, 0) if that can't be read."""
+    import ctypes as c
+
+    class Memory(c.Structure):
+        _fields_ = [("total", c.c_ulonglong), ("free", c.c_ulonglong), ("used", c.c_ulonglong)]
+    try:
+        lib = c.CDLL("nvml.dll" if sys.platform == "win32" else "libnvidia-ml.so.1")
+        if lib.nvmlInit_v2():
+            return 0, 0
+        cards, n = [], c.c_uint()
+        lib.nvmlDeviceGetCount_v2(c.byref(n))
+        for i in range(n.value):
+            card, m = c.c_void_p(), Memory()
+            if not lib.nvmlDeviceGetHandleByIndex_v2(i, c.byref(card)) \
+                    and not lib.nvmlDeviceGetMemoryInfo(card, c.byref(m)):
+                cards.append((m.free / 1024 ** 3, m.total / 1024 ** 3))
+        lib.nvmlShutdown()
+        return min(cards, default=(0, 0))  # with two cards, it isn't certain which one speech will get
+    except (OSError, AttributeError):
+        return 0, 0
+
+
+def speech_folder(name=None):
+    """Where speech models are kept, or the folder of one of them."""
+    hub = Path(os.environ.get("HF_HUB_CACHE") or
+               Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub")
+    if not name:
+        return hub
+    repo = SPEECH[name][0] if name in SPEECH else name if "/" in name else f"Systran/faster-whisper-{name}"
+    return hub / f"models--{repo.replace('/', '--')}"
+
+
+def speech_files(name, download=False):
+    """The path of a speech model, or None if it isn't on this PC (or only half of it is)."""
+    from faster_whisper.utils import download_model
+    if os.path.isdir(name):
+        return name
+    try:
+        path = download_model(SPEECH[name][0] if name in SPEECH else name, local_files_only=not download)
+    except Exception:
+        if download:
+            raise
+        return None
+    return path if os.path.exists(os.path.join(path, "model.bin")) else None
+
+
+def vocabulary(apps):
+    """The names speech should expect: a few general ones, what you picked in My apps, then your other apps."""
+    names = [re.sub(r"\s*\(.*?\)|[^\w .&+'-]|\s+v?\d[\d.]*$", "", n).strip() for n in (*my_apps().values(), *sorted(apps, key=len))]
+    found = {n.lower(): n for n in NAMES}
+    for n in names:
+        known = n.lower() in found or n.lower().split(" ")[0] in found  # ("Roblox Player" adds nothing to "Roblox")
+        if 2 < len(n) < 30 and len(n.split()) < 4 and not DULL.search(n) and not known:
+            if len(", ".join((*found.values(), n))) > 280:  # about 90 of the 223 tokens it could take
+                break
+            found[n.lower()] = n
+    return ", ".join(found.values())
+
+
+def free_space():
+    """Free disk space where speech models are kept, in GB."""
+    where = speech_folder()
+    while not where.exists() and where != where.parent:
+        where = where.parent
+    return shutil.disk_usage(where).free / 1e9
+
+
 class Chopper:
     """Cuts live audio into phrases at the pauses, so they can be turned into text as you go."""
     RATE, BLOCK = 16000, 480  # 30 ms
@@ -2485,6 +2566,7 @@ class Chopper:
         self.pause, self.longest = int(pause / 0.03), int(longest / 0.03)
         self.noise, self.buf, self.levels = 0.004, [], []
         self.pre = collections.deque(maxlen=8)
+        self.floor = 0.003  # anything quieter than this is never speech
         self.silent = 0
         self.paused = True  # did the last phrase end at a pause, or was it cut for being long?
         self.count, self.cut = 0, None  # phrases so far, and (which phrase, where) to cut one early
@@ -2496,7 +2578,7 @@ class Chopper:
         # room stops counting as talking after a few seconds.
         self.noise = self.noise * 0.7 + level * 0.3 if level < self.noise else self.noise * 1.01
         self.noise = min(0.05, max(0.0005, self.noise))
-        loud = level > max(0.006, self.noise * 3)
+        loud = level > max(self.floor, self.noise * 3)
         if not self.buf:
             self.pre.append(block)
             if loud:
@@ -2534,6 +2616,8 @@ class Chopper:
 
 
 class Ears:
+    SLOW = 0.6  # seconds. Listening ahead is no use if it takes longer than this
+    moved = None  # the setting when it last changed model
     # Things the speech model makes up when it hears noise.
     GHOSTS = re.compile(r"^\W*(thank you( (so|very) much)?( for watching)?|thanks for watching|you|bye|"
                         r"please subscribe|subtitles by.*)?\W*$", re.I)
@@ -2547,12 +2631,17 @@ class Ears:
         self.live = False  # "While I talk"
         self.batch = 0  # goes up on Stop, so older speech is thrown away
         self.peeked, self.took = (0, 0, 0.0), 0.0  # the last listen ahead: (phrase, blocks, when), and how long it took
+        self.pick = settings().get("speech_model") or "auto"  # or "fast", "best", or a model's own name
+        self.gpu, self.quick = None, 9.0  # how the graphics card should run speech, and seconds base.en takes without one
+        self.using = self.next = None  # (device, model) in use, and a better one that's ready: (the model, (device, model))
+        self.bad, self.late = {}, 0  # models that failed, and when. Slow phrases in a row
+        self.floor, self.apps, self.words = 0.003, {}, vocabulary({})
+        self.nudge = threading.Event()
 
     def start(self):
         threading.Thread(target=self.work, daemon=True).start()
 
     def load(self):
-        import numpy as np
         if sys.platform == "win32":  # let the speech model find NVIDIA's files
             import importlib.util
             for pkg in ("nvidia.cublas", "nvidia.cudnn"):
@@ -2566,22 +2655,168 @@ class Ears:
                         os.add_dll_directory(d)
                         os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
         os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-        from faster_whisper import WhisperModel
-        for device, kind, size in (("cuda", "int8_float16", WHISPER), ("cpu", "int8", "base.en")):
-            try:
-                try:  # already downloaded: skip the online check, which is slow or offline
-                    m = WhisperModel(size, device=device, compute_type=kind, local_files_only=True)
-                except Exception:
-                    m = WhisperModel(size, device=device, compute_type=kind)
-                list(m.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
-                self.model = m
-                log(f"speech ready on {device}")
-                self.s.ui.put(("voice", "graphics card" if device == "cuda" else "processor"))
-                return
-            except Exception as e:
-                log(f"speech on {device}: {e}")
+        try:
+            import ctranslate2
+            can = ctranslate2.get_supported_compute_types("cuda") if ctranslate2.get_cuda_device_count() else ()
+            self.gpu = next((k for k in ("int8_float16", "int8_float32") if k in can), None)
+        except Exception as e:
+            log(f"graphics card: {e}")
+        self.settle()
+
+    def rungs(self):
+        """The speech models to use on this PC, best first, as (device, model). Each is a step down from the last."""
+        mine = self.pick if self.pick not in ("auto", "fast", "best") else None
+        if not self.gpu:
+            if mine:
+                return [("cpu", mine), ("cpu", "base.en")]
+            # small.en hears better, but takes about 2.5 times as long
+            small = self.pick == "best" or self.pick == "auto" and self.quick * 2.5 < self.SLOW
+            return [("cpu", n) for n in (("small.en", "base.en") if small else ("base.en", "small.en"))]
+        found = [("cuda", "small.en"), ("cpu", "base.en"), ("cpu", "small.en")]
+        if mine:
+            return [("cuda", mine)] + [r for r in found if r[1] != mine or r[0] != "cuda"]
+        if self.pick != "fast":
+            free, total = graphics_memory()
+            if self.using and self.using[0] == "cuda":  # it gives its own back
+                free += SPEECH.get(self.using[1], (0, 0, 0))[2]
+            # A game needs memory too, so "auto" leaves plenty
+            if free > 3.2 and total > 5.5 or self.pick == "best" and free > 2:
+                found.insert(0, ("cuda", BEST))
+        return found
+
+    def failed_lately(self, rung):
+        return time.time() - self.bad.get(rung, 0) < 1800
+
+    def settle(self):
+        """Use the best speech model that's already here, so you never wait for a big download. If there are none,
+        get a small one."""
+        rungs = self.rungs()
+        for download in (False, True):
+            for rung in rungs:
+                if self.failed_lately(rung) or download and rung[1] not in ("small.en", "base.en"):
+                    continue
+                try:
+                    if download or speech_files(rung[1]):
+                        self.model, self.using, self.moved = self.open(*rung), rung, self.pick
+                        self.ready()
+                        return True
+                except Exception as e:
+                    log(f"speech on {rung[0]} ({rung[1]}): {e}")
+                    self.bad[rung] = time.time()
         self.failed = True
         self.s.ui.put(("status", "Speech didn't load, so type instead. Details are in hands.log."))
+        return False
+
+    def open(self, device, name):
+        """Load a speech model and try it, so it's only used if it really works on this PC."""
+        import numpy as np
+        from faster_whisper import WhisperModel
+        m = WhisperModel(speech_files(name, download=True), device=device,
+                         compute_type=self.gpu if device == "cuda" else "int8")
+        for _ in range(2 if device == "cpu" else 1):  # (the first go is slower)
+            began = time.time()
+            list(m.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
+        took = time.time() - began
+        if device == "cpu" and self.pick == "auto":
+            if name == "base.en":
+                self.quick = took
+            elif self.using and took > self.SLOW:
+                self.quick = 9.0
+                raise RuntimeError(f"too slow here, {took:.1f}s")
+        return m
+
+    def ready(self):
+        log(f"speech ready on {self.using[0]}: {self.using[1]}")
+        self.failed, self.took, self.late = False, 0.0, 0
+        self.tell("" if self.using[0] == "cuda" else " (Speech is on the processor, so it's slower.)")
+
+    def tell(self, text):
+        """Add something about speech to the line in the pop-up."""
+        self.s.ui.put(("voice", text))
+
+    def improve(self):
+        """Move up to the best speech model for this PC, and keep looking, as games come and go."""
+        while True:
+            try:
+                self.move_up()
+            except Exception as e:
+                log(f"better speech: {type(e).__name__}: {e}")
+            self.nudge.wait(600)
+            self.nudge.clear()
+
+    def move_up(self):
+        """Download and open a better speech model, while the one in use carries on listening."""
+        rungs, pick = [r for r in self.rungs() if not self.failed_lately(r)], self.pick
+        if not rungs or not self.using or self.next or rungs[0] == self.using:
+            return
+        want = device, name = rungs[0]
+        if self.using not in rungs and self.moved == pick:  # a game has taken the memory since, but it still works
+            return
+        if not speech_files(name):
+            size = SPEECH.get(name, (0, 3.1))[1]
+            if free_space() < size + 2:
+                log(f"better speech needs {size + 2:.1f} GB of disk space")
+                self.tell(f" Better speech needs {size + 2:.0f} GB of free disk space.")
+                return
+            log(f"downloading {name}")
+            self.tell(f" Getting better speech in the background ({size} GB).")
+            try:
+                speech_files(name, download=True)
+            except Exception as e:
+                log(f"downloading {name}: {type(e).__name__}: {e}")
+                if free_space() < 2:  # don't leave half a model on a full disk
+                    for part in speech_folder(name).glob("blobs/*.incomplete"):
+                        part.unlink(missing_ok=True)
+                self.tell(" Couldn't download better speech. It'll try again later.")
+                return
+        while self.on:  # loading it would slow down the one you're using
+            time.sleep(0.5)
+        if self.pick != pick:
+            return
+        try:
+            self.next, self.moved = (self.open(device, name), want), pick
+        except Exception as e:
+            log(f"speech on {device} ({name}): {e}")
+            self.bad[want] = time.time()
+            self.tell("")
+
+    def choose(self, pick):
+        """You've picked something else in Settings."""
+        self.pick, self.next, self.bad = pick, None, {}
+        self.nudge.set()
+
+    def swap(self):
+        better, self.next = self.next, None
+        if better:
+            self.model, self.using = better
+            self.ready()
+            self.nudge.set()  # (you may have picked another one meanwhile)
+
+    def hear(self, audio):
+        """Turn speech into text. If the model fails or gets too slow, a smaller one takes over and hears it instead."""
+        while True:
+            began = time.time()
+            try:
+                text = self.transcribe(audio)
+            except Exception as e:
+                if not self.using:
+                    raise
+                log(f"speech stopped working on {self.using[0]} ({self.using[1]}): {e}")
+                if not self.step_down():
+                    return ""
+                continue
+            self.late = self.late + 1 if time.time() - began > 1.5 else 0
+            if self.late >= 3 and self.pick == "auto" and self.using in (("cuda", BEST), ("cpu", "small.en")):
+                log(f"{self.using[1]} is too slow at the moment")
+                self.step_down()
+            return text
+
+    def step_down(self):
+        import gc
+        self.bad[self.using] = time.time()
+        self.model = None
+        gc.collect()  # gives its graphics memory back, for the next one
+        return self.settle()
 
     def speaking(self, on):
         self.s.last_speech = time.time()
@@ -2594,22 +2829,27 @@ class Ears:
 
     def work(self):
         self.load()
+        if self.using:
+            threading.Thread(target=self.improve, daemon=True).start()
         while True:
             try:
                 batch, audio, paused = self.jobs.get(timeout=0.1)
             except queue.Empty:
                 try:
+                    if self.next and not self.s.speaking.is_set():  # never in the middle of a sentence
+                        self.swap()
                     self.peek()
                 except Exception as e:
                     log(f"listening ahead: {type(e).__name__}: {e}")
-                    self.took = 9.0
+                    self.took, self.peeked = 9.0, (0, 0, time.time())
                 continue
             try:
-                text = self.transcribe(audio) if self.model and batch == self.batch else ""
+                text = self.hear(audio) if self.model and batch == self.batch else ""
                 if text and batch == self.batch:
                     text = self.punctuate(text, paused) if self.live else text
                     self.before = (self.before + " " + text)[-120:]
                     self.s.ui.put(("heard", text))
+                    self.learn(audio)
             except Exception as e:
                 log(f"speech: {e}")
             finally:  # ("heard" goes first, so once nothing's left here every word is on its way)
@@ -2621,15 +2861,15 @@ class Ears:
         before it doesn't have to wait for a pause. Skipped if this PC is too slow for it."""
         import numpy as np
         c = self.chop
-        if not (self.on and c and self.model) or self.took > 0.6:
-            return
+        if not (self.on and c and self.model) or self.took > self.SLOW and time.time() - self.peeked[2] < 30:
+            return  # (it tries again after a while, because a game may only have held it up for a moment)
         count, buf = c.count, list(c.buf)
         was, had, when = self.peeked
         now = time.time()
         if len(buf) < 40 or was == count and len(buf) - had < 15 or now - when < self.took * 3:
             return
         parts, _ = self.model.transcribe(np.concatenate(buf), language="en", beam_size=1, word_timestamps=True,
-                                         condition_on_previous_text=False, initial_prompt=self.before or None)
+                                         condition_on_previous_text=False, **self.hint())
         at = cut_at([(w.word, w.start, w.end) for p in parts for w in p.words or []])
         self.took, self.peeked = time.time() - now, (count, len(buf), time.time())
         if at:
@@ -2638,9 +2878,15 @@ class Ears:
     def transcribe(self, audio):
         parts, _ = self.model.transcribe(
             audio, language="en", beam_size=1, vad_filter=True, without_timestamps=True,
-            condition_on_previous_text=False, initial_prompt=self.before or None)
+            condition_on_previous_text=False, **self.hint())
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob < 0.6).strip()
         return "" if self.GHOSTS.match(text) else text
+
+    def hint(self):
+        """What the speech model sees first: names it may hear, then what you've just said. It copies the style of that,
+        and a bare list of names made it stop writing full stops, so there's always a sentence. Nothing from the screen
+        ever goes in here."""
+        return {"hotwords": self.words or None, "initial_prompt": self.before or "Okay, open that one."}
 
     @staticmethod
     def punctuate(text, paused):
@@ -2649,6 +2895,15 @@ class Ears:
         if not paused:
             return text.rstrip(". ")
         return text if text[-1] in ".?!,;:-…" or UNFINISHED.search(text) else text + "."
+
+    def learn(self, audio):
+        """How loud is your voice? A quiet mic has to hear faint sounds, but with a normal one they're only noise."""
+        import numpy as np
+        blocks = audio[:len(audio) // 480 * 480].reshape(-1, 480)
+        if len(blocks):
+            self.floor = min(0.006, max(0.003, 0.15 * float(np.percentile(np.sqrt((blocks * blocks).mean(1)), 80))))
+            if self.chop:
+                self.chop.floor = self.floor
 
     def forget(self):
         self.batch += 1
@@ -2659,7 +2914,8 @@ class Ears:
             self.close()
         elif self.model:
             import sounddevice as sd
-            self.chop = Chopper(self.phrase, self.speaking)
+            self.chop, self.words = Chopper(self.phrase, self.speaking), vocabulary(self.apps)
+            self.chop.floor = self.floor
             self.stream = sd.InputStream(
                 samplerate=Chopper.RATE, blocksize=Chopper.BLOCK, channels=1, dtype="float32",
                 callback=lambda data, *_: self.chop.feed(data[:, 0].copy()))
@@ -2791,10 +3047,14 @@ class Bar:
     def _ready_pc(self):
         try:
             self.turn, self.pc = Named("Input"), PC(self.s)
-            threading.Thread(target=self.pc.load_apps, daemon=True).start()
+            threading.Thread(target=self._learn_apps, daemon=True).start()
         except Exception as e:
             log(f"bar start: {type(e).__name__}: {e}")
             self.s.ui.put(("status", "Hands couldn't start properly. Details are in hands.log."))
+
+    def _learn_apps(self):
+        self.pc.load_apps()
+        self.ears.apps = self.pc.apps  # so it knows their names when you say them
 
     # ----- the window -----
     def build(self):
@@ -3064,6 +3324,8 @@ class Bar:
             for name, c in self.crowd.items():
                 self.point(name, c)
         SEND_AFTER = now.get("send_after", 1.3)
+        if (now.get("speech_model") or "auto") != self.ears.pick:
+            self.ears.choose(now.get("speech_model") or "auto")
 
     def lines(self):
         return [n for n in self.crowd if n != "Claude"]
@@ -3434,9 +3696,9 @@ class Bar:
                     if self.ears.on and self.mode == "strip":
                         self.say(f"Heard: {data}")
             elif kind == "voice":
-                self.speech = "Talk or type, then Enter. Press Ctrl+Alt+H any time."
-                self.say(self.speech + (" (Speech is on the processor, so it's slower.)"
-                                        if data == "processor" else ""))
+                self.speech = "Talk or type, then Enter. Press Ctrl+Alt+H any time." + data
+                if not self.ears.on:
+                    self.say(self.speech)
                 self.hide_at = self.hide_at and time.time() + 8
             elif kind == "unsent":  # give the words back instead of losing them
                 text, problem = data
@@ -4516,11 +4778,9 @@ def big_downloads(uv):
             found.append(env)  # (uv keeps one for each script, so nothing else uses it)
     except (OSError, subprocess.SubprocessError):
         pass
-    hub = Path(os.environ.get("HF_HUB_CACHE") or
-               Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub")
-    for size in {str(WHISPER), "base.en"}:
-        if re.fullmatch(r"[\w.-]+", size):
-            found.append(hub / f"models--Systran--faster-whisper-{size}")
+    for name in {*SPEECH, str(settings().get("speech_model"))}:
+        if re.fullmatch(r"[\w.-]+(/[\w.-]+)?", name):
+            found.append(speech_folder(name))
     return [p for p in found if p.is_dir()]
 
 
@@ -4821,6 +5081,8 @@ class App(Pane):
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
         self.choice(p, "Instant commands", "Hands does simple things itself, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
+        self.choice(p, "Speech", "Better speech is a 1.6 GB download, for NVIDIA cards.", "speech_model",
+                    [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
 
     def choice(self, parent, title, about, key, options, now):
