@@ -163,6 +163,7 @@ CHANGES = [
               "What Claude was doing on your PC carries on when you send a new message. Stop still stops everything.",
               "Hands hears you better: it knows names like MrBeast and your own apps, and it can hear a quiet microphone.",
               "With an NVIDIA graphics card, it gets a bigger speech model by itself (1.6 GB) while you carry on. Change it in Settings.",
+              "Turn talking off, or have it work only while the Hands window is open: Settings, then Talking.",
               "The problem report says which tools and agents Claude used."]),
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
@@ -246,8 +247,8 @@ thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
 - Games are only pictures. Hands reads the words in them where it can, so click and `wait` by `name` as usual, and \
-put several steps in one call. A letter may be misread. For anything without words, use `x` and `y` from the picture \
-that comes back with each result; you only need `look` for a bigger one. A launcher starts the game in a new window \
+put several steps in one call. A letter may be misread. For anything else, use `x` and `y` from the picture \
+that comes back with each result, and put what you see there in `label`; you only need `look` for a bigger one. A launcher starts the game in a new window \
 and its job moves there by itself, so `wait` for the name of the first button you need, with 45 `seconds`, twice if it's slow. \
 Games pause when another window comes forward, so do the last step in the game after the other jobs are done.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
@@ -341,6 +342,12 @@ def screens():
         every = [(d["left"], d["top"], d["left"] + d["width"], d["top"] + d["height"])
                  for d in m.monitors[1:]]
     return sorted(every, key=lambda b: (b[:2] != (0, 0), b))  # the main screen, then left to right
+
+
+def talking():
+    """When Ctrl+Alt+H and the microphone work: "always", only while the Hands window is open ("app"), or "off"."""
+    now = settings().get("talk")
+    return now if now in ("app", "off") else "always"
 
 
 def saved_screen():
@@ -957,14 +964,19 @@ class Hands:
             reads = self.readings(x, y, win) if self.drawn else []
             says = next(iter(reads), None)
         drawn = self.drawn and self.hwnd == win.hwnd
+        label = clean(a.get("label") or "")
+        if it is None and drawn and not label:  # words can be missed, so never click on one without knowing what it's for
+            raise Refused("Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.")
         there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
         # What a picture says is only for the question. The log and the reply go by what Claude called it.
-        called = (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
+        called = label or (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
         why = [i.name for i in [*there, *reads] if self.risky(i.name, win, i.kind)]
         names = list(dict.fromkeys(why + names)) if reads else names
         if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
             why = why or self.risky(a["name"], win, "Words")
+        if label and self.risky(label, win, "Words"):
+            why, names = True, list(dict.fromkeys([label, *names]))
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
 
@@ -1003,7 +1015,7 @@ class Hands:
 
     def op_type(self, a):
         text = a.get("text") or ""
-        where = {k: a[k] for k in ("id", "name", "x", "y") if a.get(k) is not None}
+        where = {k: a[k] for k in ("id", "name", "x", "y", "label") if a.get(k) is not None}
         if where:
             where["real"] = a.get("real")
             self.op_click(where)
@@ -3554,6 +3566,8 @@ class Ears:
 
     def move_up(self):
         """Download and open a better speech model, while the one in use carries on listening."""
+        if talking() == "off":
+            return
         if not self.using:  # there was no internet when it needed some, perhaps
             self.settle()
             return
@@ -3639,6 +3653,8 @@ class Ears:
         self.jobs.put((self.batch, audio, self.chop.paused))
 
     def work(self):
+        while talking() == "off":  # nothing to listen for, so leave the memory to other things
+            time.sleep(1)
         self.load()
         if self.using or self.failed:
             threading.Thread(target=self.improve, daemon=True).start()
@@ -3821,6 +3837,7 @@ class Bar:
     did, acted, claude_at = (), 0.0, 0.0  # instant commands done since you started talking, when, and Claude's last message
     trying, unclear = None, ""  # the one being done now, and one that turned out to be for Claude
     words, knock = threading.Lock(), None  # for telling the server things in order, and that we want to type
+    talk = "always"  # see talking()
     halted = False  # Stop was pressed, and Claude hasn't heard from us since
     queued, cut = 0, None  # our messages left in the Claude app's queue, and how sending this one now is going
     COLOURS = [HOT, "#2f7de1", "#1f9d61", "#8f5bd9", "#d6417f", "#b07d00"]  # Claude, then jobs 1 to 5
@@ -3832,6 +3849,7 @@ class Bar:
         self.status_in, self.marks_in, self.open_in = Inbox(STATUS), Inbox(MARKS), Inbox(OPEN)
         self.cursors_in, self.crowd = Inbox(CURSORS), {}  # name -> its cursor
         self.show_cursors = settings().get("cursors", True)
+        self.talk = talking()
         self.mode, self.hide_at, self.before = "", None, None
         self.sending = None
         self.trail = []  # where the mouse has been while you talk
@@ -3850,8 +3868,11 @@ class Bar:
         self.pool.submit(self._ready_pc)
         self.ears.start()
         self.hooks()
-        self.show("panel", focus=False)
-        self.hide_at = time.time() + 12
+        if self.can_talk():
+            self.show("panel", focus=False)
+            self.hide_at = time.time() + 12
+        else:
+            self.hide()
         if "--stay" in sys.argv:  # opened as an app, so stay until it's used or closed
             self.root.after(400, lambda: self.summon(talk=False))
         self.root.after(100, self.pump)
@@ -4139,6 +4160,10 @@ class Bar:
         SEND_AFTER = now.get("send_after", 1.3)
         if (now.get("speech_model") or "auto") != self.ears.pick:
             self.ears.choose(now.get("speech_model") or "auto")
+        self.talk = talking()
+        sending = self.sending and not self.sending.done()
+        if not self.can_talk() and not sending and (self.ears.on or self.mode == "panel"):
+            self.dismiss()  # (the strip stays, as it shows what Claude is doing and has the Stop button)
 
     def lines(self):
         return [n for n in self.crowd if n != "Claude"]
@@ -4487,8 +4512,13 @@ class Bar:
             + f". Claude looked {'busy' if cut['busy'] else 'free'}."
             + (f" Buttons like it: {sorted(cut['like'])}" if cut["like"] and not cut["pressed"] else ""))
 
+    def can_talk(self):
+        return self.talk == "always" or self.talk == "app" and Named("App").exists()
+
     def toggle_mic(self):
         was = self.ears.on
+        if not was and not self.can_talk():
+            return
         try:
             on = self.ears.toggle()
         except Exception as e:
@@ -4509,6 +4539,8 @@ class Bar:
 
     def summon(self, talk=True):
         """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
+        if not self.can_talk():  # switched off in Settings, so stay out of the way
+            return
         if talk and self.ears.on and self.mode != "panel":  # "While I talk", down to the strip
             self.toggle_mic()
             self.tell("Stopped listening.", 4)
@@ -5467,6 +5499,8 @@ def serve():
         id: Optional[int] = Field(None, description="click or type: number from the screen list")
         x: Optional[float] = Field(None, description="click: position in the last picture you were given")
         y: Optional[float] = None
+        label: Optional[str] = Field(None, description="click by x and y: what you can see there, word for word, like "
+                                     "\"Delete\" or \"red X\"")
         text: Optional[str] = Field(None, description="type: what to type")
         clear: Optional[bool] = Field(None, description="type: replace what's there")
         enter: Optional[bool] = Field(None, description="type: press Enter after")
@@ -6073,7 +6107,7 @@ class App(Pane):
         self.words(p, "Talk, and Claude works your PC", 16, bold=True, gap=(0, 14))
         self.claude = self.words(p, "", 11, gap=(0, 2))
         self.popup = self.words(p, "", 11, gap=(0, 14))
-        self.words(p, "Press Ctrl+Alt+H anywhere and say what you want. Press Esc twice to stop Claude.", 11, Bar.DIM)
+        self.how = self.words(p, "", 11, Bar.DIM)
         row = self.row(p, (16, 0))
         self.button(row, "Talk", self.talk, hot=True)
         self.button(row, "Stop Claude", self.stop)
@@ -6197,19 +6231,21 @@ class App(Pane):
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
         now = settings()
-        self.choice(p, "While I talk", "Claude starts on each sentence while you're still talking.", "live",
+        self.choice(p, "Talking", "“Hands open”: while this window is.", "talk",
+                    [("Off", "off"), ("Hands open", "app"), ("Any time", "always")], talking())
+        self.choice(p, "While I talk", "Sends each sentence as you say it.", "live",
                     [("Off", False), ("On", True)], bool(now.get("live")))
         self.choice(p, "Send after a pause of", "How long you go quiet before it sends.", "send_after",
                     [("Short", 0.8), ("Normal", 1.3), ("Long", 2.5)], now.get("send_after", 1.3))
-        self.choice(p, "Claude's screen", "Give Claude its own monitor and keep the rest, and the mouse.", "screen",
+        self.choice(p, "Claude's screen", "Give Claude its own monitor.", "screen",
                     [("All", 0)] + [(str(i), i) for i in range(1, min(len(screens()), 6) + 1)], saved_screen())
-        self.choice(p, "Claude's cursors", "Show where each agent is and what it's doing.", "cursors",
+        self.choice(p, "Claude's cursors", "Show what each agent is doing.", "cursors",
                     [("Off", False), ("On", True)], now.get("cursors", True))
         self.choice(p, "Pointing", "Say “this” about what your mouse is on.", "pointing",
                     [("Off", False), ("On", True)], points())
         self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
-        self.choice(p, "Instant commands", "Hands does simple things itself, like “open Spotify”.", "instant",
+        self.choice(p, "Instant commands", "Quick things, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
         self.choice(p, "Speech", "Better speech is a 1.6 GB download,\nand needs an NVIDIA card.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
@@ -6299,8 +6335,16 @@ class App(Pane):
         self.button(self.row(p, (12, 0)), "Uninstall...", self.leave, hot=True)
 
     # ----- what the buttons do -----
+    HOW = {"always": "Press Ctrl+Alt+H anywhere and say what you want. Press Esc twice to stop Claude.",
+           "app": "Press Ctrl+Alt+H and say what you want, while this window is open (minimised is fine). Press Esc twice "
+                  "to stop Claude.",
+           "off": "Talking is off, so Ctrl+Alt+H does nothing. You can turn it on in Settings, or type to Claude. Press Esc "
+                  "twice to stop Claude."}
+
     def talk(self):
-        if self.names["VoiceBar"].exists():
+        if talking() == "off":
+            self.open("Settings")
+        elif self.names["VoiceBar"].exists():
             post(OPEN, "talk")
         else:
             start_bar("--stay")
@@ -6451,8 +6495,9 @@ class App(Pane):
             self.popup.config(text="●  The pop-up is ready" if up else "●  The pop-up is closed. Press Talk to open it.",
                               fg="#5cb87a" if up else Bar.DIM)
             now = settings()
+            self.how.config(text=self.HOW[talking()])
             if now:
-                for key, value in (("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
+                for key, value in (("talk", talking()), ("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
                                    ("pointing", bool(now.get("pointing", True))),
                                    ("instant", bool(now.get("instant", True))),
                                    ("screen", saved_screen())):
