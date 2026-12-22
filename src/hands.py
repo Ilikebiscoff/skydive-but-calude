@@ -91,7 +91,8 @@ NO_LOOK = {"1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe"}
 RISKY = re.compile(
     r"(?<!don't )(?<!don’t )(?<!do not )"
     r"\b(delete|erase|empty recycle bin|buy|pay|purchase|place order|order now|"
-    r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|(un)?install)\b", re.I)
+    r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|(un)?install)\b"
+    r"|\b(don.?t save|do not save|discard|without saving)\b", re.I)  # these lose what hasn't been saved
 # The same words, as they come out when a picture is misread: see fold().
 RISKY_WORDS = ("delete erase buy pay purchase checkout subscribe transfer allow authorise authorize install uninstall "
                "ordernow placeorder placeyourorder emptyrecyclebin").split()
@@ -164,6 +165,7 @@ CHANGES = [
               "Hands hears you better: it knows names like MrBeast and your own apps, and it can hear a quiet microphone.",
               "With an NVIDIA graphics card, it gets a bigger speech model by itself (1.6 GB) while you carry on. Change it in Settings.",
               "Turn talking off, or have it work only while the Hands window is open: Settings, then Talking.",
+              "Claude asks you before it clicks \"Don't Save\" or anything else that would lose your work.",
               "The problem report says which tools and agents Claude used."]),
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
@@ -804,12 +806,15 @@ class Hands:
             return False  # a headline that mentions "buy" or "install", not a control
         if RISKY.search(name) or kind == "Words" and sounds_risky(name):
             return True
-        if not GENERIC.match(name) and not (kind == "Words" and fold(name) in GENERIC_WORDS):
+        no = re.match(r"^\W*no\W*$", name, re.I)
+        if not no and not GENERIC.match(name) and not (kind == "Words" and fold(name) in GENERIC_WORDS):
             return False
-        # A plain "Yes" or "OK": what is the box asking?
+        # A plain "Yes", "OK" or "No": what is the box asking?
         asking = [i.name for i in self.items.values() if i.kind == "Text"] if win.cls == "#32770" else []
         if self.drawn and win.hwnd == self.hwnd:  # a game's own box
             asking = [i.name for i in self.items.values() if i.kind == "Words"]
+        if no:  # "Save changes?"
+            return any(re.search(r"\bsav(e|ed|ing)\b", t, re.I) for t in asking)
         return any(RISKY.search(t) or self.drawn and sounds_risky(t) for t in [win.title, *asking])
 
     def runs_code(self, name, win):
@@ -1084,6 +1089,13 @@ class Hands:
                     key == "enter" and self.runs_code(name, win)):
                 self.confirm(f"Let Claude press {key} in {win.title[:60]}? "
                              "It could spend money, delete something or grant access.")
+                if not self.s.apart:
+                    self.pc.focus(win.hwnd)
+        if len(key) == 1 and win.cls == "#32770" and not set(mods) - {"alt", "shift"} and not (f and f.kind in TYPING and not mods):
+            self.scan()  # a letter presses a button there, like N for "Don't Save"
+            lose = [i.name for i in self.items.values() if i.kind == "Button" and self.risky(i.name, win)]
+            if lose:
+                self.confirm(f'Let Claude press {key} in {win.title[:60]}? It could choose "{clean(lose[0])}".')
                 if not self.s.apart:
                     self.pc.focus(win.hwnd)
         deletes = key == "delete" or (key == "d" and "ctrl" in mods and win.exe == "explorer.exe")

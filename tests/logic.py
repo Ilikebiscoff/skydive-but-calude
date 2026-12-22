@@ -582,6 +582,16 @@ p.ask=yes; assert 'clicked' in do(H,at_()) and p.ev; p.close=[[W('Save')]]; p.ev
 H,p,sh=game('Heading','Play'); H.run('look',{}); spot={'op':'click','x':(150-H.shot[0])/H.shot[2],'y':(88-H.shot[1])/H.shot[2],'label':'Play'}; p.win=h.Window(6,'javaw.exe','Other','GLFW30'); assert 'different window' in do(H,spot) and not p.ev   # a launcher gave way to its game
 H.run('look',{'whole':True}); spot.update(x=(150-H.shot[0])/H.shot[2],y=(88-H.shot[1])/H.shot[2]); p.win=h.Window(5,'javaw.exe','Minecraft','GLFW30'); assert 'clicked Play' in do(H,spot) and p.ev
 H,p,sh=game('Heading','Play'); p.win=h.Window(8,'notepad.exe','Notepad','#32770'); p.focused=lambda: h.Item('Button','Save'); out=do(H,{'op':'type','text':'dentist'}); assert 'Nothing was typed' in out and not p.ev,out   # "n" there is Don't Save
+# losing unsaved work is up to the user, by button, by letter, or a plain "No" to "Save changes?"
+for t in ("Don't Save",'Don’t save','Dont Save','Do Not Save','Discard','Discard changes','Close without saving'): assert h.RISKY.search(t) and h.sounds_risky(t),t
+for t in ('Save','Discord','Save As...','Saved','Do not show again','No',"Don't allow"): assert not h.RISKY.search(t) and not h.sounds_risky(t),t
+def box(text,*names):
+    H,p,sh=game('x'); p.win=h.Window(8,'notepad.exe','Notepad','#32770'); its=[I('Text',text,rect=(0,0,300,20)),*(I('Button',n,rect=(100*k,40,100*k+90,60)) for k,n in enumerate(names))]
+    p.scan=lambda *a,**k: list(its); p.focused=lambda: its[1]; p.reader=[]; H.dirty=True; return H,p
+for text,names,name,asks_ in (('Do you want to save changes to Untitled?',("Save","Don't Save",'Cancel'),"Don't Save",True),('Save changes?',('Yes','No','Cancel'),'No',True),('Save changes?',('Yes','No','Cancel'),'Yes',False),('Do you want to save changes to Untitled?',("Save","Don't Save",'Cancel'),'Save',False),('Play again?',('Yes','No'),'No',False)):
+    for a in ({'op':'click','name':name},{'op':'key','keys':'alt+n'},{'op':'key','keys':'n'}):
+        if a['op']=='key' and name in ('Yes','Save'): continue
+        H,p=box(text,*names); out=do(H,a); assert ('declined' in out,not p.ev,bool(p.asked))==(asks_,)*3,(text,a,out,p.ev)
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
     d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]

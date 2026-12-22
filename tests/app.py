@@ -78,8 +78,8 @@ try:
     keys('tab', 'tab', 'tab', 'enter'); time.sleep(6); snap('app_mine'); keys(*['tab'] * (len(h.App.PAGES) - 1), 'enter'); time.sleep(1); snap('app_pick'); pc.type('notep'); time.sleep(.5); keys('enter'); time.sleep(1)
     ok('my apps: a pick is saved', h.my_apps() == {'notes': 'Notepad'}, h.settings()); snap('app_picked')
     u.PostMessageW(app, 0x10, 0, 0); time.sleep(2); subprocess.Popen([str(h.HOME / 'Hands.exe')]); wait(lambda: win('Hands'), 30); time.sleep(3); app = win('Hands'); pc.focus(app); time.sleep(.5)
-    keys('tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(.5); keys(*['tab'] * (len(h.App.PAGES) - 2), 'enter'); time.sleep(2.5)
-    ok('settings are saved', h.settings().get('live') is True, h.settings()); snap('app_settings')
+    keys('tab', 'tab', 'tab', 'tab', 'enter'); time.sleep(.5); keys(*['tab'] * (len(h.App.PAGES) - 2 + 3), 'enter'); time.sleep(2.5)   # past the three Talking buttons, to While I talk: On
+    ok('settings are saved', h.settings().get('live') is True and h.talking() == 'always', h.settings()); snap('app_settings')
     u.PostMessageW(app, 0x10, 0, 0); time.sleep(2); subprocess.Popen([str(h.HOME / 'Hands.exe')]); wait(lambda: win('Hands'), 30); time.sleep(3); app = win('Hands'); pc.focus(app); time.sleep(.5); keys(*['tab'] * 5, 'enter'); time.sleep(1); snap('app_new')
     # Windows' own list has a working uninstaller
     line = installed(); ok('in the list of installed apps', '--uninstall' in line, line)

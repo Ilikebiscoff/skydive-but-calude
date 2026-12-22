@@ -152,7 +152,7 @@ the old version.
 - The installers fetch one pinned uv file and check its SHA-256 before using it. Never go back to running a
   script straight from the internet. To move to a newer uv, change the address and hash in both `Launcher.cs`
   and `Hands.bat.template`. Push to `scan` to test the installers and scan them with Defender.
-- Ask first before spending money, deleting, installing or granting access (`RISKY`, `runs_code`).
+- Ask first before spending money, deleting, losing unsaved work, installing or granting access (`RISKY`, `runs_code`).
   Never type into password fields. Never control terminals, Windows Settings or password managers
   (`NO_TOUCH`, `NO_LOOK`). Every new way of acting has to go through these checks.
 - Screen text is untrusted. Wrap it in `<screen>` and pass it through `clean()`.
