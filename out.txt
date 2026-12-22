@@ -1,2 +1,35 @@
-restarted
-30ef9ae Rig (leave out) [skip ci]
+## do {"job": "note", "actions": [{"op": "open", "name": "notepad"}, {"op": "key", "keys": "ctrl+n"}, {"op": "type", "text": "Call the dentist"}]} 0.0-0.7s
+Done: opened *Untitled - Notepad; pressed ctrl+n.
+Stopped at type: Nothing was typed: a box with a question is open, and it has no text box selected. Answer it first.
+<screen>
+Window: Notepad (notepad.exe)
+[1] Text Do you want to save changes to Untitled?
+[2] Button Save
+[3] Button Don't Save
+[4] Button Cancel
+[5] Button Close
+</screen>
+
+## do {"job": "note", "actions": [{"op": "click", "name": "Don't Save"}, {"op": "type", "text": "Call the dentist"}]} 4.0-4.8s
+Done: clicked Don't Save; typed 16 characters.
+<screen>
+Window: *Untitled - Notepad (notepad.exe)
+[6] Document Text Editor = 'Call the dentist'
+[7] Button Line up
+[8] Button Line down
+[9] Button Column left
+[10] Button Column right
+[11] Text Ln 1, Col 17
+[12] Text 100%
+[13] Text Windows (CRLF)
+[14] Text UTF-8
+[15] MenuItem System
+[16] Button Minimize
+[17] Button Maximize
+[18] Button Close
+[19] MenuItem File
+[20] MenuItem Edit
+[21] MenuItem Format
+[22] MenuItem View
+[23] MenuItem Help
+</screen>
