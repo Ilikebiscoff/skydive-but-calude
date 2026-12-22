@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.17"
+VERSION = "2.18"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -157,6 +157,13 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.18", ["Games: Hands reads the words in a game where it can, so Claude can click a button like \"Singleplayer\" or wait for it.",
+              "Results from a game come with a small picture, so Claude can see where it's got to.",
+              "When you ask for separate things, like a video and a game, Hands tells Claude to use agents.",
+              "Talk while Claude is busy: Hands presses Claude's \"Send now\" button if it can find it. If not, your message waits its turn.",
+              "What Claude was doing on your PC carries on when you send a new message. Stop still stops everything.",
+              "VOICE-TEXT-TO-COME",
+              "The problem report says which tools and agents Claude used."]),
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
               "An agent's picture of its window no longer shows another agent's window by mistake.",
@@ -5661,8 +5668,8 @@ class App(Pane):
                    10, Bar.DIM, gap=(0, 12))
         for name, about, cmd in (
                 ("Repair", "Runs setup again, for when something isn't working.", self.repair),
-                ("Copy problem report", "Copies the version and the last 60 log lines, to paste to Claude. It can "
-                                        "include app and button names, so look before you share it.", self.report),
+                ("Copy problem report", "Copies the version and the last 120 log lines, to paste to Claude. It can "
+                                        "include app, button and agent names, so look before you share it.", self.report),
                 ("Open the Hands folder", "Settings and logs live here.", lambda: os.startfile(HOME))):
             row = self.row(p, (4, 0))
             self.button(row, name, cmd)

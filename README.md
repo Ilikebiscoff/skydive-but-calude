@@ -56,6 +56,10 @@ waiting for a page to load doesn't hold up the rest. Stop stops them all. Claude
 separate tasks; say "one at a time" if you'd rather it didn't. It works best with Claude on its
 own monitor, because with a shared mouse you'll see the windows swap.
 
+**Games:** a game is only a picture to Windows, so Hands reads the words in it with Windows' own text reading. Claude can
+then click a button like "Singleplayer" by name, or wait for it to show up. Each result from a game comes with a small
+picture too. It can't read every game's letters, and it hasn't been tried with the real Minecraft yet.
+
 **Point and say "this":** rest your mouse on something and say "what's this?", "click this" or "move it over
 here". Hands notes what the mouse was on, plus a small picture around it, and Claude can ask for them.
 It ignores password managers. Turn it off in Settings, or by right-clicking the pop-up.
