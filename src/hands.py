@@ -202,6 +202,7 @@ DULL = re.compile(r"\b(uninstall|readme|read me|help|manual|documentation|websit
                   r"^(access|calculator|calendar|camera|clock|excel|feedback hub|file explorer|get started|mail|maps|"
                   r"media player|movies & tv|news|notepad|office|paint|people|photos|phone link|run|sound recorder|"
                   r"tips|to do|weather|word|wordpad)$", re.I)
+ANSWER = "A question from Hands is in the way. Only the user can answer it."
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -358,6 +359,10 @@ class Refused(Exception):
     """An action was blocked, declined or interrupted."""
 
 
+class Asking(Exception):
+    """A job has to ask the user first. The others carry on meanwhile."""
+
+
 @dataclasses.dataclass
 class Item:
     kind: str
@@ -396,6 +401,7 @@ class Shared:
         self.any_user = 0.0      # last time the person moved the mouse or typed
         self.last_user = 0.0     # the same, but only where it gets in Claude's way
         self.steps = 0
+        self.asking = False      # a question for the person is up, from a job
         self.box = None          # the one screen Claude may use, or None for all
         self.apart = False       # True when the person has another monitor to themselves
         self.unsaved = False     # there's news in cursors for the app window
@@ -429,6 +435,7 @@ class Hands:
         self.clicked = ""        # what it says where Claude last clicked in a picture
         self.no = self.over = 0  # the call it's on, and the call in which Claude dropped everything before
         self.running, self.used = threading.Lock(), time.time()
+        self.agreed = None       # the question the user has just said yes to, and what it was about
 
     # ----- reading the screen -----
     def scan(self):
@@ -721,10 +728,51 @@ class Hands:
         if exe == "applicationframehost.exe" and title.strip().lower() == "settings":
             raise Refused("Controlling Windows Settings is blocked.")
 
-    def confirm(self, question, noted=None):
+    def confirm(self, question, noted=None, names=()):
+        """Ask the user. `noted` is what to put in the log instead. `names` is what's being clicked: if it was read from
+        a picture, it can read a bit differently next time."""
+        if self.job:
+            was, those = self.agreed or ("", ())
+            if question != was and not {fold(n) for n in names} & {fold(n) for n in those}:
+                raise Asking(question, noted, names)
+            self.agreed = None
+            return
         self.tell("Asking you first")
-        ok = self.pc.ask(question)
-        self.log(f"ASKED {noted or question!r} -> {'yes' if ok else 'no'}")
+        self.answered(self.pc.ask(question), noted or question)
+
+    def questioned(self):
+        """Is a question up for the user, from here or from another Claude chat?"""
+        return self.s.asking or self.pc.question()
+
+    def asking(self, question, noted, names):
+        """Ask the user, while the other jobs carry on. Nothing gets clicked or typed until they've answered."""
+        while self.questioned():  # one at a time
+            self.check_stop()
+            yield True
+        self.tell("Asking you first")
+        self.s.asking, answer = True, []
+
+        def ask():
+            try:
+                answer.append(self.pc.ask(question))
+            finally:
+                self.s.asking = False
+        up, end = threading.Thread(target=ask, daemon=True), time.time() + 2
+        up.start()
+        while up.is_alive() and not self.pc.question() and time.time() < end:
+            time.sleep(0.01)  # it has to be up before anyone else has a go, or their typing could land in it
+        while up.is_alive():
+            try:
+                self.check_stop()
+            except Refused:
+                self.pc.take_back()
+            yield True
+        self.check_stop()
+        self.answered(bool(answer and answer[0]), noted or question)
+        self.agreed = question, names
+
+    def answered(self, ok, noted):
+        self.log(f"ASKED {noted!r} -> {'yes' if ok else 'no'}")
         self.s.last_user = 0
         if not ok:
             raise Refused("The user declined this. Stop and ask what they want.")
@@ -842,6 +890,11 @@ class Hands:
                     self.breathe()
                     time.sleep(0.05)
             return f"found {clean(a['name'])}" if a.get("name") else "waited"
+        while self.job and op not in ("open", "url") and self.questioned():  # or it could answer that by mistake
+            self.check_stop()
+            yield True
+        if op not in ("open", "url") and self.questioned():
+            raise Refused("The user has a question from Hands to answer first. Try again after that.")
         self.my_turn()
         if self.s.steps >= STEP_LIMIT:
             self.confirm(f"Claude has done {STEP_LIMIT} actions on this. Let it carry on?")
@@ -1092,7 +1145,13 @@ class Hands:
                 start = time.time()
                 waited = yield from self.patient(a)
                 had = self.pc.all() if self.job else None
-                done.append(waited or (yield from self.acting(a)))
+                self.agreed = None
+                while not waited:
+                    try:
+                        waited = yield from self.acting(a)
+                    except Asking as e:
+                        yield from self.asking(*e.args)
+                done.append(waited)
                 if a.get("op") == "wait":
                     self.log(f"{done[-1]}, {time.time() - start:.0f}s")
                 if self.job and a.get("op") not in ("open", "url"):
@@ -1212,7 +1271,7 @@ class Instant(Hands):
     def tell(self, text, spot=None, busy=True):
         pass  # the cursors belong to Claude
 
-    def confirm(self, question, noted=None):
+    def confirm(self, question, noted=None, names=()):
         raise Refused("That needs asking about first.")
 
     def go(self, a):
@@ -1468,6 +1527,7 @@ class PC:
             ("GetCursorPos", w.BOOL, [ctypes.POINTER(w.POINT)]),
             ("IsZoomed", w.BOOL, [w.HWND]), ("BringWindowToTop", w.BOOL, [w.HWND]),
             ("FindWindowW", w.HWND, [w.LPCWSTR, w.LPCWSTR]),
+            ("FindWindowExW", w.HWND, [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]),
             ("AttachThreadInput", w.BOOL, [w.DWORD, w.DWORD, w.BOOL]),
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
             ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
@@ -1621,7 +1681,8 @@ class PC:
         i, ex = self.info(hwnd), self.u.GetWindowLongW(hwnd, -20)
         l, t, r, b = self.rect(hwnd)
         overlay = ex & (0x80 | 0x20 | 0x08000000) and not ex & 0x40000
-        return bool(i.title and i.exe not in SKIP and i.cls not in SHELL and not overlay
+        asks = i.cls == "#32770" and i.title == "Hands"  # another Claude chat's question
+        return bool(i.title and i.exe not in SKIP and i.cls not in SHELL and not overlay and not asks
                     and r - l > 40 and b - t > 40)
 
     def all(self):
@@ -2248,6 +2309,8 @@ class PC:
                                 round((py - top) * 65535 / max(1, h - 1)))])
         if button == "none":  # just move there
             return move(x, y)
+        if self.answers(x, y):
+            raise Refused(ANSWER)
         if slow:
             p = self.w.POINT()
             self.u.GetCursorPos(self.c.byref(p))
@@ -2271,6 +2334,8 @@ class PC:
             time.sleep(0.03)
 
     def type(self, text):
+        if self.answers():
+            raise Refused(ANSWER)
         ev = []
         for ch in text.replace("\r\n", "\n"):
             if ch == "\n":
@@ -2284,6 +2349,8 @@ class PC:
         time.sleep(0.01)
 
     def key(self, mods, key):
+        if self.answers():
+            raise Refused(ANSWER)
         vk = VK[key]
         ext = 1 if vk in range(33, 47) else 0
         ev = [self.kev(MOD[m]) for m in mods] + [self.kev(vk, flags=ext), self.kev(vk, flags=ext | 2)]
@@ -2767,6 +2834,25 @@ class PC:
     def ask(self, question):
         # Yes/No, "No" by default, on top, and counts as No after a minute.
         return self.u.MessageBoxTimeoutW(None, question, "Hands", 0x50134, 0, 60000) == 6
+
+    def question(self, mine=False):
+        """A question of ours that's up now, from this Claude chat or (unless `mine`) any other."""
+        box = None
+        while box := self.u.FindWindowExW(None, box, "#32770", "Hands"):
+            if self.u.IsWindowVisible(box) and (not mine or self.pid(box) == self.me):
+                return box
+        return None
+
+    def take_back(self):
+        """Close our question, as a No: they've pressed Stop."""
+        box = self.question(mine=True)
+        if box:
+            self.u.PostMessageW(box, 0x111, 7, 0)
+
+    def answers(self, x=None, y=None):
+        """Would a click here, or a key now, land on a question that only the user may answer?"""
+        box = self.question()
+        return box and (self.u.GetForegroundWindow() == box if x is None else inside(self.rect(box), x, y))
 
 
 def start_apps():
@@ -4712,11 +4798,11 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     while not (box := lowest_box(seen, b - t)) and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
         seen = pc.scan(hwnd)
-    if box:
+    if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
-    else:
+    elif not box:
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:

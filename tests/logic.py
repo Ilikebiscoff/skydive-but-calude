@@ -48,6 +48,7 @@ class Fake:
     def settle(s): pass
     def menu_open(s): return False
     def ask(s,q): s.asked.append(q); return s.ans
+    def question(s,mine=False): return None
 def new(): sh=h.Shared(); p=Fake(); return h.Hands(p,sh),p,sh
 do=lambda H,*a: H.run('do',{'actions':list(a)})[0]
 H,p,s=new()
@@ -557,6 +558,15 @@ sv.s.stop.clear(); assert 'stopped this job' in sv.call('do',{'job':'b','actions
 assert 'b' not in sv.jobs and 'opened' in sv.call('do',{'job':'b','actions':[op('y')]})[0]
 sv.call('do',{'job':'d','actions':[op('q')]}); threading.Timer(.3,sv.cancel,('do',{'job':'b'})).start(); out=sv.call('do_together',{'jobs':[{'job':'b','actions':[w(3)]},{'job':'d','actions':[w(1),go]}]}); assert 'Stopped' in out[0] and 'clicked Go' in out[1] and not sv.s.stop.is_set(),out   # cancelling one leaves the other
 # a slow app doesn't hold the others up, and Claude hears from the quick ones first
+# a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
+def asks(d,secs,ans):
+    d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]
+pay={'op':'click','name':'Pay now'}; both=lambda: {'jobs':[{'job':'a','actions':[op('x'),pay]},{'job':'b','actions':[op('y'),{'op':'wait','seconds':.2},go]}]}
+for ans in (True,False):
+    sv,d=desk(); asks(d,1.5,ans); t=time.time(); threading.Timer(.8,lambda: d.took.append(list(d.ev))).start(); out=sv.call('do_together',both())
+    mid=d.took[1]; assert ('b','open','y') in mid and not any(e[1]=='click' for e in mid),mid          # the other job got on, but clicked nothing meanwhile
+    assert ('clicked Pay now' in out[0])==ans and ('declined' in out[0])!=ans and 'clicked Go' in out[1] and len([x for x in d.took if isinstance(x,tuple)])==1 and not sv.s.asking,out
+sv,d=desk(); asks(d,30,True); threading.Timer(.6,sv.halt,('t',)).start(); t=time.time(); out=sv.call('do_together',both()); assert time.time()-t<3 and all('Stopped' in o for o in out) and not any(e[1]=='click' for e in d.ev) and not sv.s.asking,(time.time()-t,out)
 sv,d=desk(); d.slow={'mc':1.2}; h.KEEP_UP=.3; t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'game','actions':[op('mc'),go]},{'job':'b','actions':[op('y'),go]}]}); assert time.time()-t<1 and 'still going' in out[0] and 'clicked Go' in out[1],(time.time()-t,out)
 out=sv.call('do',{'job':'game','actions':[w(.1)]}); assert 'Before this: Done: opened mc; clicked Go' in out[0] and 'Now: Done: waited' in out[0] and not sv.left,out
 sv,d=desk(); d.slow={'mc':3}; sv.call('do_together',{'jobs':[{'job':'game','actions':[op('mc'),go]},{'job':'b','actions':[op('y')]}]}); sv.halt('t'); t=time.time(); out=sv.call('do',{'job':'game','actions':[go]}); assert time.time()-t<1 and not any(e[1]=='click' for e in d.ev),(out,d.ev)
@@ -667,6 +677,7 @@ b.herd({'a':cur(busy=False,n=2)}); c=b.crowd['a']; c['win']=1; assert not b.fini
 print('activity ok')
 # a new message while Claude is working: the app queues it, and the pop-up presses the app's own Send now
 class App_:
+    def answers(s,*a): return None
     """The Claude app, seen through Windows: a message box, a queue, a Stop button while it's busy, and a page Claude made."""
     def __init__(s,busy=True,label='Send now',offers='first',cover=False):
         s.busy,s.label,s.offers,s.cover=busy,label,offers,cover; s.queue=[]; s.got=[]; s.typed=''; s.did=[]; s.front=5; s.extra=[]; s.apps={}; s.press=True; s.hook=lambda what: None
