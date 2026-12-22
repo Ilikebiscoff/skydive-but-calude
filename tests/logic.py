@@ -42,6 +42,7 @@ class Fake:
     def visible(s): return {s.win.exe}
     def shot(s): return Image.new('RGB',(2560,1440)),-100,0
     def settle(s): pass
+    def menu_open(s): return False
     def ask(s,q): s.asked.append(q); return s.ans
 def new(): sh=h.Shared(); p=Fake(); return h.Hands(p,sh),p,sh
 do=lambda H,*a: H.run('do',{'actions':list(a)})[0]
@@ -116,17 +117,18 @@ class Mic:
     def toggle(s): s.on=not s.on; return s.on
     def forget(s): pass
 class Now:
-    def submit(s,f,*a): F=h.concurrent.futures.Future(); F.set_result(busy[0]); return F
+    def submit(s,f,*a): F=h.concurrent.futures.Future(); F.set_result(None); return F
 def bar():
-    b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic(); b.pool=Now(); b.pc=b.sending=b.asked=None; b.pending=[]; b.live=True; b.send_now=False
-    b.settled=True; b.live_sent=b.asked_at=b.held=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
+    b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic(); b.pool=Now(); b.pc=b.sending=None; b.pending=[]; b.live=True; b.send_now=False
+    b.settled=True; b.live_sent=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
     class M: config=lambda s,**k: None
     b.mic=M(); b.s.speaking.set(); b.s.last_speech=time.time(); return b
 def turn(b,n=3):
-    for _ in range(n): b.asked_at=0; b.send_live()
-busy=[False]; b=bar(); b.pending=['Open Spotify.']; turn(b); assert b.sent==['Open Spotify.'] and b.ears.on and not b.pending   # sent mid-speech, mic still on
-b.live_sent-=2; busy[0]=True; b.pending=['Play some jazz.']; turn(b); assert len(b.sent)==1                                    # Claude's busy: wait
-b.pending.append('And turn it down.'); busy[0]=False; turn(b); assert b.sent[1:]==['Play some jazz. And turn it down.']        # then both go together
+    for _ in range(n): b.send_live()
+b=bar(); b.pending=['Open Spotify.']; turn(b); assert b.sent==['Open Spotify.'] and b.ears.on and not b.pending   # sent mid-speech, mic still on
+b.pending=['Play some jazz.']; turn(b); assert len(b.sent)==1                                                                # a moment between the two
+b.live_sent-=2; b.sending=h.concurrent.futures.Future(); turn(b); assert len(b.sent)==1                                        # and never two at once
+b.pending.append('And turn it down.'); b.sending.set_result(None); turn(b); assert b.sent[1:]==['Play some jazz. And turn it down.']   # then straight away, whether or not Claude is busy
 b.live_sent-=2; b.pending=['Send an email to']; turn(b); assert len(b.sent)==2                                                 # half a sentence waits
 b.s.speaking.clear(); b.s.last_speech-=2; turn(b); assert len(b.sent)==3 and b.ears.on                                         # until you go quiet
 b.live_sent-=20; b.s.last_speech-=20; turn(b); assert not b.ears.on and 'Stopped listening.' in b.told and not b.send_now      # quiet for long: mic off
@@ -462,7 +464,7 @@ class Desk(Fake):
     def mouse(s,x,y,*a): s.ev.append((s.job.name,'click',x))
     def type(s,t): s.ev.append((s.job.name,'type',t))
 def desk(screen=0):
-    h.save_settings(screen=screen); sv=h.Server(); sv.turn=L(); d=Desk(); sv.hands=h.Hands(d,sv.s); return sv,d
+    h.save_settings(screen=screen); sv=h.Server(); sv.turn=L(); d=Desk(); sv.hands=h.Hands(d,sv.s); f_=sv.follow; sv.follow=lambda c,a: (time.sleep({'b':.03,'c':.06}.get(c.job,0)),f_(c,a)); return sv,d   # (b and c start just after a, so the checks know the order)
 op=lambda n:{'op':'open','name':n}; go={'op':'click','name':'Go'}; w=lambda t:{'op':'wait','seconds':t}
 for scr in (0,1):
     sv,d=desk(scr); t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'A','actions':[op('x'),w(1),go]},{'job':'b','actions':[op('y'),w(1),go]},{'job':'c','actions':[op('z'),go]}]}); t=time.time()-t
@@ -546,7 +548,7 @@ b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.entry=type('E',(),{'delete':lambda *a:
 b.trail=[]; b.send("What's this?"); assert b.sending==[]; h.save_settings(pointing=True); b.send("What's this?"); assert b.sending==[(7,7)]; b.send('Open Notepad.'); assert b.sending==[]
 assert 'Button Play' in sv.call('pointed_at',{})[0]; said=[]; b.tell=said.append; b.switch_pointing(); assert not h.points() and 'off' in said[0]; b.switch_pointing(); assert h.points() and 'is on' in said[1]
 # what Claude gets: the hint only when it's surely more than one thing, and never anything from the screen
-sent=[]; real=h.type_into_claude; h.type_into_claude=lambda pc,text,*a: sent.append(text); b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.turn=L(); b.send_no=1; b._notice=lambda s: bool(s)
+sent=[]; real=h.type_into_claude; h.type_into_claude=lambda pc,text,*a: sent.append(text); b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.turn=L(); b.send_no=1; b._notice=lambda s: bool(s); b._my_turn=lambda n: True; b.order=lambda *a: True
 b.pc=type('P',(),{'apps':None,'w':type('W',(),{'POINT':lambda *a: type('S',(),{'x':0,'y':0})()}),'c':type('C',(),{'byref':lambda *a:0}),'u':type('U',(),{'GetForegroundWindow':lambda *a:0,'GetCursorPos':lambda *a:0,'IsWindow':lambda *a:0})(),'mouse':lambda *a:0,'pid':lambda *a:0,'ours':lambda *a:()})()
 b._send('open spotify and play jazz',None,1); b._send('open spotify and load up minecraft',None,1,'(Already done: mute.) ',[(1,1)]); h.type_into_claude=real
 assert sent==[h.ASK+'open spotify and play jazz',h.ASK+'(Already done: mute.) '+h.AGENTS+'open spotify and load up minecraft (pointing)'] and 'do_together' in h.AGENTS,sent
@@ -586,6 +588,162 @@ cur=lambda **k: {**dict(x=1,y=1,text='t',slot=1,busy=True,n=1),**k}
 b.herd({'a':cur(),'Claude':cur(hidden=True)}); assert set(b.crowd)=={'a'} and not b.finished(b.crowd['a'])
 b.herd({'a':cur(busy=False,n=2)}); c=b.crowd['a']; c['win']=1; assert not b.finished(c); b.drawn=[]; c['seen']-=2; b.tidy(); assert b.finished(c) and b.drawn==['a'] and 'a' in b.crowd
 print('activity ok')
+# a new message while Claude is working: the app queues it, and the pop-up presses the app's own Send now
+class App_:
+    """The Claude app, seen through Windows: a message box, a queue, a Stop button while it's busy, and a page Claude made."""
+    def __init__(s,busy=True,label='Send now',offers='first',cover=False):
+        s.busy,s.label,s.offers,s.cover=busy,label,offers,cover; s.queue=[]; s.got=[]; s.typed=''; s.did=[]; s.front=5; s.extra=[]; s.apps={}; s.press=True; s.hook=lambda what: None
+        class U: GetForegroundWindow=lambda u: s.front; GetCursorPos=lambda u,p: 1; IsWindow=lambda u,x: True
+        class C: byref=staticmethod(lambda x: x)
+        class P: x=y=0
+        class W: POINT=P
+        s.u,s.c,s.w=U(),C(),W()
+    def all(s): return [5,9]
+    def info(s,n): return h.Window(n,*(('claude.exe','Claude') if n==9 else ('notepad.exe','Note')))
+    def rect(s,n): return (0,0,900,600) if n==9 or s.cover else (400,0,900,600)
+    def pid(s,n): return n
+    def ours(s): return set()
+    def focus(s,n): s.front=n; s.did.append(('focus',n))
+    def dodge(s,*a): pass
+    def mouse(s,*a): s.did.append(('mouse',a[2]))
+    def type(s,t): s.hook('type'); s.typed+=t
+    def key(s,m,k):
+        if k=='enter':
+            t,s.typed=s.typed.removeprefix(h.ASK),''; s.did.append(('enter',t)); (s.queue if s.busy else s.got).append(t); s.hook('enter')
+        elif k=='delete': s.typed=''
+    def scan(s,n):
+        s.hook('scan'); out=[I('Document','Claude',rect=(0,0,900,600)),I('Text','please send now',rect=(100,90,300,110)),I('Edit','Write your prompt to Claude',rect=(100,540,800,570)),*s.extra]
+        if s.busy: out.append(I('Button','Stop response',rect=(810,540,890,570)))
+        for k,q in enumerate(s.queue): out+=[I('Text',q,rect=(100,300+k*40,600,320+k*40))]+([I('Button',s.label,rect=(610,300+k*40,700,320+k*40),el=q)] if s.offers=='all' or s.offers=='first' and not k else [])
+        return out[::-1]
+    def poke(s,el,kind,double):
+        s.did.append(('press',el)); s.hook('press')
+        if s.press and el in s.queue: s.queue.remove(el); s.got.append(el)
+        return s.press
+class K(L):
+    """A real lock with a Windows lock's methods."""
+    def __init__(s): s.k=threading.Lock()
+    def take(s,t): return s.k.acquire(timeout=t) if t else s.k.acquire(False)
+    def give(s):
+        try: s.k.release()
+        except RuntimeError: pass
+def sender(app,live=True,**k):
+    b=bar(); b.pc,b.live,b.turn,b.knock=app,live,K(),K(); b.pool=h.concurrent.futures.ThreadPoolExecutor(1); b.send_no,b.before,b.trail,b.claude_at,b.queued=0,None,[],0.0,0
+    b.entry=type('E',(),{'delete':lambda *a:None})(); b.show=b.listening=lambda *a,**k: None; b.mouse_at=lambda:(0,0); b._notice=lambda spots: False; b.wipe=lambda: None; b.herd=lambda n: None; b.mode='strip'
+    b.send=lambda t: h.Bar.send(b,t); b.stand=app; return b
+def said(b,t,wait=9): b.send(t); b.sending.result(wait)
+logged=lambda: [l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Send now:' in l]
+for n in ('Send now','Send Now',' send now ','Send now (Ctrl+Enter)','Send now Ctrl Enter'): assert h.SEND_NOW.match(n),n
+for n in ('Send','Send now to Bob','Please send now','Send','Do not send now','Send nowhere','Send it now?','Sender now','Stop response','Send now, delete it'): assert not h.SEND_NOW.match(n),n
+seen_=[]; real_post=h.post; h.post=lambda p,d: (seen_.append(d) if p==h.CONTROL else None, real_post(p,d))[1]
+a_=App_(busy=False); b=sender(a_); said(b,'one'); assert a_.got==['one'] and a_.front==5 and seen_==['go'] and not any(d[0]=='press' for d in a_.did),(a_.did,seen_)   # Claude was free: nothing new happens
+for live in (True,False):   # sent now, with no wait, and your window is back in front before the button's pressed
+    seen_.clear(); a_=App_(); b=sender(a_,live); t=time.time(); said(b,'two'); assert a_.got==['two'] and not a_.queue and time.time()-t<1.5,(a_.did,time.time()-t)
+    assert a_.did.index(('focus',5))<a_.did.index(('press','two')) and a_.front==5 and a_.did.count(('press','two'))==1 and [d for d in a_.did if d[0]=='mouse']==[('mouse','left'),('mouse','none')],a_.did
+    assert seen_[0]=='go' and [(x['waiting'],bool(x.get('pressing'))) for x in seen_[1:]]==[(True,False),(True,True),(False,False)] and 'pressed 1 of 1' in logged()[-1] and 'two' not in logged()[-1],seen_
+a_=App_(cover=True); b=sender(a_); said(b,'x'); assert a_.did.index(('press','x'))<a_.did.index(('focus',5)) and a_.front==5   # your window would cover it completely: look first
+a_=App_(offers=None); b=sender(a_); t=time.time(); said(b,'three'); assert a_.queue==['three'] and b.queued==1 and seen_[-1]['waiting'] and time.time()-t<4 and "not found" in logged()[-1] and "['Stop response']" in logged()[-1] and b.s.ui.get()[0]=='sent',logged()[-1]   # no such button: it stays queued, quietly
+a_.offers='first'; said(b,'four'); assert a_.got==['three','four'] and b.queued==0 and 'pressed 2 of 2' in logged()[-1],(a_.got,logged()[-1])   # both, oldest first
+a_=App_(offers=None); b=sender(a_); said(b,'x'); a_.offers='all'; said(b,'y'); assert a_.got==['x','y']
+a_=App_(); a_.queue=['typed by you']; b=sender(a_); said(b,'five'); assert a_.queue==['typed by you','five'] and not a_.got and "isn't from Hands" in logged()[-1]   # yours stays where you left it
+a_=App_(offers=None); a_.extra=[I('Document','Email to Bob',rect=(500,50,880,400)),I('Button','Send now',rect=(600,300,700,330),el='bob'),I('Text','Send now',rect=(10,10,90,30)),I('Button','Send now to everyone',rect=(100,200,300,220),el='all')]; b=sender(a_); said(b,'six'); assert not any(d[0]=='press' for d in a_.did),a_.did   # a page Claude made, or words in the chat
+a_=App_(); a_.press=False; b=sender(a_); said(b,'seven'); assert a_.queue==['seven'] and "couldn't be pressed" in logged()[-1] and b.queued==1
+a_=App_(); a_.scan_=a_.scan; n=[0]
+def broken(x):
+    n[0]+=1
+    if n[0]>1: raise OSError('gone')
+    return a_.scan_(x)
+a_.scan=broken; b=sender(a_); said(b,'eight'); assert b.s.ui.get()==('sent','eight') and b.s.ui.empty()   # trouble finding the button never looks like trouble sending
+# "While I talk", with Claude busy all the time: every sentence, once, in order, and never two being typed at once
+a_=App_(); b=sender(a_); h.LIVE_GAP=.3; typing=[0]; most=[0]; a_.type_=a_.type
+def slowly(t): typing[0]+=1; most[0]=max(most[0],typing[0]); time.sleep(.1); a_.type_(t); typing[0]-=1
+a_.type=slowly; say_=['Open Spotify.','Play some jazz.','Open Notepad.','Write a list.']; t=time.time()
+while time.time()-t<14 and len(a_.got)<4:
+    if say_ and time.time()-t>.4*(4-len(say_)): b.pending.append(say_.pop(0))
+    b.s.last_speech=time.time(); b.send_live(); time.sleep(.02)
+assert ' '.join(a_.got)=='Open Spotify. Play some jazz. Open Notepad. Write a list.' and most[0]==1 and b.ears.on and len(a_.got)>1,a_.got; h.LIVE_GAP=1.5
+# Stop, at every stage of sending: nothing more is sent or pressed, and nothing is posted after "stop"
+for when in ('turn','type','ready','enter','press'):
+    a_=App_(); b=sender(a_); seen_.clear(); b.turn.take(1) if when=='turn' else None; hit=[0]
+    def hook(what,when=when,b=b):
+        if what==when and not hit[0]: hit[0]=1; b.stop()
+    a_.hook=hook
+    if when=='ready': go_on=b._joining; b._joining=lambda s_,n_: (b.stop(),go_on(s_,n_))[1]
+    b.send('buy it'); time.sleep(.3); when=='turn' and b.stop(); t=time.time(); b.sending.result(5); b.turn.give()
+    assert time.time()-t<1 and seen_[-1]=='stop' and not a_.typed and a_.front==5,(when,seen_,a_.typed)
+    assert ('enter' in [d[0] for d in a_.did])==(when in ('enter','press')) and ('press' in [d[0] for d in a_.did])==(when=='press') and (when=='enter')<=(b.queued==1),(when,a_.did)
+h.post=real_post
+print('send now ok')
+# what happens to the thing Claude was doing. The Claude app may drop the call: with the pop-up's notice it carries on, without it's a Stop
+def serving(sv):
+    sv.bar=type('B',(),{'exists':lambda s: True})(); sv.turn=K(); sv.knock=K(); sv.s.let_in=sv.let_in; threading.Thread(target=sv._poll,daemon=True).start(); time.sleep(.05); return sv
+note=lambda at=None,**k: h.post(h.CONTROL,{'joining':at or time.time(),'waiting':True,**k})
+def begin(sv,name,args): F=h.concurrent.futures.Future(); threading.Thread(target=lambda: F.set_result(sv.call(name,args)),daemon=True).start(); time.sleep(.3); return F
+J=lambda j,*a: {'job':j,'actions':list(a)}; ago=lambda: time.time()-60
+h.save_settings(screen=0); h.post(h.CONTROL,'go'); sv,d=desk(); serving(sv); args=J('music',op('x'),w(1.5),go); F=begin(sv,'do',args); note(); sv.cancel('do',args)
+out=sv.call('do',J('list',op('y'),go)); assert 'carried on' in out[0] and 'Job music is still going' in out[0] and 'clicked Go' in out[1],out   # told what's still going...
+assert 'music' not in sv.call('do',J('list',go))[0]; F.result(4); assert ('music','click',11) in d.ev,d.ev   # ...once, and it does finish
+out=sv.call('do',J('list',go)); assert 'Job music has ended: Done: opened x; waited; clicked Go' in out[0] and '<screen>' not in out[0] and not sv.left,out; assert len(sv.call('do',J('list',go)))==1
+args=J('music',w(1)); F=begin(sv,'do',args); note(); sv.cancel('do',args); out=sv.call('do',J('music',go)); assert len(out)==1 and out[0].startswith('Before this: Done: waited') and 'Now: Done: clicked Go' in out[0] and not sv.left,out   # or by asking for it by name
+args=J('music',w(3),go); F=begin(sv,'do',args); n_=len(d.ev); sv.joined=0; h.post(h.CONTROL,'go'); time.sleep(.2); sv.cancel('do',args); assert 'by the user' in F.result(1)[0] and len(d.ev)==n_ and not sv.left   # no notice: it stops
+args=J('music',op('x'),w(3)); F=begin(sv,'do',args); note(time.time()-h.CUT_IN-1); sv.cancel('do',args); assert 'by the user' in F.result(1)[0]   # an old one doesn't count
+note(time.time()-3); args=J('music',op('x'),w(3)); F=begin(sv,'do',args); sv.cancel('do',args); assert 'by the user' in F.result(1)[0]   # nor for something Claude began after the message
+# do_together, half of it finished; and the app dropping it without telling us
+for told_ in (True,False):
+    h.post(h.CONTROL,'go'); time.sleep(.2); sv,d=desk(); serving(sv); args={'jobs':[J('a',op('x'),go),J('b',op('y'),w(1.5),go)]}; F=begin(sv,'do_together',args); note(pressing=not told_)
+    if told_: sv.cancel('do_together',args)
+    time.sleep(.2); out=sv.call('do',J('c',op('z'))); assert 'Job a has ended: Done: opened x; clicked Go' in out[0] and 'Job b is still going' in out[0],out; F.result(4); assert 'Job b has ended: Done: opened y; waited; clicked Go' in sv.call('read_screen',{'job':'c'})[0] and not sv.left and not sv.calls
+# a plain `do`, with no job
+key=lambda k: {'op':'key','keys':k}; plain_=lambda: (serving(h.Server()),Fake())
+def alone(): sv,f=plain_(); sv.hands=h.Hands(f,sv.s); return sv,f
+sv,f=alone(); args={'actions':[w(1),key('tab')]}; F=begin(sv,'do',args); note(); sv.cancel('do',args); out=sv.call('do',{'actions':[key('enter')]}); assert 'without a job has ended: Done: waited; pressed' in out[0] and 'pressed' in out[1] and f.ev==[('key',[],'tab'),('key',[],'enter')],(out,f.ev)
+args={'actions':[w(3),key('tab')]}; f.ev.clear(); F=begin(sv,'do',args); h.post(h.CONTROL,'go'); sv.joined=0; time.sleep(.2); sv.cancel('do',args); assert 'by the user' in F.result(1)[0] and not f.ev; assert 'pressed' in sv.call('do',{'actions':[key('tab')]})[0]
+sv.knock.take(1); args={'actions':[w(1.2),key('tab')]}; f.ev.clear(); F=begin(sv,'do',args); t=time.time(); assert sv.turn.take(.5) and time.time()-t<.3; sv.knock.give(); time.sleep(1.2); assert not f.ev; sv.turn.give(); assert 'pressed' in F.result(2)[0] and f.ev,F.result()   # the pop-up types while it waits, and it does nothing meanwhile
+# "no, not that one": Claude drops what it was doing and carries on in the same window
+sv,d=desk(); serving(sv); args=J('music',op('x'),w(9),go); F=begin(sv,'do',args); note(); sv.cancel('do',args); t=time.time(); out=sv.call('do',J('music',{'op':'stop'},{'op':'click','name':'Go'}))
+assert time.time()-t<1 and 'Before this: Stopped part-way, because you dropped it. Done before that: opened x' in out[0] and 'dropped what it was doing before; clicked Go' in out[0] and len(sv.jobs['music'].job.windows)==1 and not sv.s.stop.is_set(),out
+assert 'no job with that name' in sv.call('do',J('films',{'op':'stop'}))[0] and 'films' not in sv.jobs
+sv,f=alone(); args={'actions':[w(9),key('tab')]}; F=begin(sv,'do',args); note(); sv.cancel('do',args); t=time.time(); out=sv.call('do',{'actions':[{'op':'stop'},key('enter')]}); assert time.time()-t<1 and 'dropped it' in out[0] and f.ev==[('key',[],'enter')],(out,f.ev)
+# a real Stop beats all of that, even with a new request hot on its heels
+for how in ('esc','bar'):
+    for first in (True,False):   # before or after the app drops the call
+        sv,d=desk(); serving(sv); args=J('music',op('x'),w(2),go); p_={'actions':[w(2),key('tab')]}; F=begin(sv,'do',args); note(); time.sleep(.15); stop_=(lambda: sv.halt('Esc twice')) if how=='esc' else (lambda: h.post(h.CONTROL,'stop'))
+        for step in ((stop_,lambda: sv.cancel('do',args)) if first else (lambda: sv.cancel('do',args),stop_)): step()
+        time.sleep(.25); assert 'by the user' in F.result(1)[0] and not any(e[1]=='click' for e in d.ev) and sv.s.stop.is_set() and not sv.told,(how,first)
+        sv.stopped_at-=30; out=sv.call('do',J('new',op('q'))); assert out[0].startswith(h.STOPPED) and sv.held_back,(how,first,out,sv.held_back)   # Claude hears about it even if the call it was on is long gone, and that goes for a message left in the queue
+        sv.stopped_at-=30; assert 'waiting in the queue' in sv.call('do',J('new',op('q')))[0]; h.post(h.CONTROL,'go'); time.sleep(.2); assert 'opened' in sv.call('do',J('new',op('q')))[-1]
+sv,f=alone(); args={'actions':[w(2),key('tab')]}; F=begin(sv,'do',args); later={'actions':[key('enter')]}; G=begin(sv,'do',later); note(); sv.cancel('do',args); sv.halt('Esc twice'); sv.s.stop.clear(); assert 'by the user' in F.result(1)[0] and G.result(1)[0].startswith(h.STOPPED) and not f.ev,f.ev   # "go" straight after: neither the one that carried on nor the one behind it comes back to life
+# stopping inside the Claude app also ends what was carrying on
+sv,d=desk(); serving(sv); args=J('music',op('x'),w(3),go); F=begin(sv,'do',args); note(); sv.cancel('do',args); other=J('b',op('y'),w(3)); G=begin(sv,'do',other); sv.joined=0; h.post(h.CONTROL,'go'); time.sleep(.2); sv.cancel('do',other); assert 'by the user' in F.result(1)[0] and 'by the user' in G.result(1)[0],(F.result(),G.result())
+# two servers at once: both hear the notice, and each only keeps its own things going
+h.post(h.CONTROL,'go'); time.sleep(.2); (one,d1),(two,d2)=desk(),desk(); serving(one); serving(two); a1,a2=J('m',op('x'),w(1),go),J('m',op('y'),w(1),go); F,G=begin(one,'do',a1),begin(two,'do',a2); note(); one.cancel('do',a1); time.sleep(.2); assert one.left and not two.left and one.joined==two.joined
+F.result(3); assert 'clicked Go' in G.result(3)[0] and len(G.result())==1 and 'Job m has ended' in one.call('do',J('z',op('q')))[0] and len(two.call('do',J('z',op('q'))))==1
+F,G=begin(one,'do',a1),begin(two,'do',a2); note(); one.cancel('do',a1); h.post(h.CONTROL,'stop'); assert 'by the user' in F.result(1)[0] and 'by the user' in G.result(1)[0] and one.s.stop.is_set() and two.s.stop.is_set()
+print('carrying on ok')
+# the same through the real MCP library: a cancelled request really does get to Server.cancel
+def through_mcp():
+    from mcp.server.fastmcp import FastMCP
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+    import mcp.types as mt
+    box=[]; keep=(FastMCP.run,h.os._exit,h.Server.begin,h.refresh); FastMCP.run=lambda m: box.append(m); h.os._exit=lambda n: None; h.refresh=lambda: None
+    def ready(sv): serving(sv); d=Desk(); sv.hands=h.Hands(d,sv.s); box.append(d)
+    h.Server.begin=ready
+    try: h.serve()
+    finally: FastMCP.run,h.os._exit,h.Server.begin,h.refresh=keep
+    async def talk(d,m):
+        async with connect(m._mcp_server) as c:
+            async def ask(j,*a): return ' '.join(x.text for x in (await c.call_tool('do',J(j,*a))).content)
+            for warned in (True,False):
+                n=c._request_id; t=asyncio.create_task(ask('m',op('x'),w(1),go)); await asyncio.sleep(.4); was=len(d.ev)
+                if warned: note()
+                else: h.post(h.CONTROL,'go'); await asyncio.sleep(h.CUT_IN if not warned else 0)
+                if not warned: t=asyncio.create_task(ask('m',op('x'),w(1),go)); n=c._request_id; await asyncio.sleep(.4); was=len(d.ev)
+                await c.send_notification(mt.ClientNotification(mt.CancelledNotification(method='notifications/cancelled',params=mt.CancelledNotificationParams(requestId=n))))
+                try: await t
+                except Exception: pass
+                await asyncio.sleep(1.2); tx=await ask('k',op('y')); assert (len([e for e in d.ev[was:] if e[1]=='click'])==1)==warned and ('Job m has ended' in tx)==warned,(warned,d.ev,tx)
+    d,m=box; asyncio.run(talk(d,m))
+h.post(h.CONTROL,'go'); through_mcp(); print('mcp ok')
 # faster: when to send, and when to accept a looser name
 assert h.patience('Open Spotify.')<h.patience('Open the')==h.SEND_AFTER
 e=h.Ears(h.Shared()); e.model=1; e.load=lambda: None; e.transcribe=lambda a: 'Hi there.'; e.s.last_speech=5.0; e.s.transcribing=1; e.jobs.put((0,None,True)); threading.Thread(target=e.work,daemon=True).start(); time.sleep(.2)

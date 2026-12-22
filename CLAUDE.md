@@ -38,9 +38,19 @@ because Claude did them one by one anyway. It must stay quiet for one thing or d
 phrases, so add any that go wrong. Neither may ever contain text from the screen.
 
 **While I talk** (`Bar.live`, off by default): `send_live()` sends each finished sentence (`whole()`)
-with the mic still on. `claude_free()` holds the next one while the Claude app shows its Stop button,
-because a message sent mid-answer may interrupt it. That relies on the button's name (`CLAUDE_BUSY`),
-which hasn't been checked against the real app yet.
+with the mic still on, one at a time and `LIVE_GAP` apart, whether or not Claude is busy.
+
+**Send now:** the Claude app queues a message sent while Claude is working (its changelog, 1.52386.0) and puts "Send now" on
+the first one, which stops the current reply. For every message, `_send_now()` presses that button through UI Automation: only
+a real button with exactly that name (`SEND_NOW`), on the page with the message box, for messages Hands sent. Not found: the message
+stays queued. `hands.log` gets one "Send now:" line each time. Neither that name nor `CLAUDE_BUSY` has been checked in the real app.
+
+**A new message isn't a Stop:** the app may drop the tool call it was waiting for. Just before Enter and before each press, the
+bar posts `{"joining": time}` to `control.json`. Every server reads it, and `Server.cancel()` within `CUT_IN` seconds of it lets
+the call carry on (`push_aside()`): its `Call` goes in `left`, and `meanwhile()` tells Claude in the next result. Without the
+notice, a dropped call stops as before. A real Stop raises `s.halts`, which ends every `Call` made before it, and `Bar.order()` never
+posts anything for an older message after "stop". Claude drops a job itself with `{"op": "stop"}` as the first step (`hands.over`).
+A plain `do` holds the PC until it's done, so `breathe()` lets the pop-up type while it's only waiting (`Named("Message")`).
 
 **Jobs** (`do_together`, or `job=` on the other tools): several things at once. Each job has its own
 `Hands` (ids, what it last saw) and `Job` (its windows, where it's typing), but shares the one `PC` and
@@ -150,4 +160,4 @@ the old version.
 Reading and clicking in the real Minecraft is unproven: the tests use a stand-in with plain letters, not its pixel font.
 The tests use a stand-in for the Claude app (`tests/fake`), recorded speech, and one screen split in
 two. A real spoken request through the real Claude app, a real mic and two real monitors still need
-trying. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.
+trying, and so does what the real app does to a tool call on Send now. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.

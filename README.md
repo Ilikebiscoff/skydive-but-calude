@@ -42,8 +42,13 @@ down", "next song", "scroll down", "google pancake recipes", "click Play". Anyth
 usual. Turn them off in Settings.
 
 **While I talk:** say "and then", "then" or "after that" and the part before it is sent straight away. With this on, the mic stays on and each finished sentence goes to Claude straight
-away. If Claude is still busy, your next words wait until it's free. The mic turns off after 6 seconds
+away, even if Claude is still busy. The mic turns off after 6 seconds
 of quiet, or press Ctrl+Alt+H. It can also hear music and other people, so headphones help.
+
+**Sending while Claude is busy:** the Claude app keeps a new message waiting until Claude has finished. Hands presses
+the app's own "Send now" for you, and whatever Claude was doing on your PC carries on in the background. If you say "no, not
+that one", Claude can stop just that. Stop still stops everything. This hasn't been tried with the real app yet: if it can't
+find the button, the message waits as usual.
 
 **Several things at once:** ask for separate jobs in one go, like "put on some jazz, start a shopping list
 and look up the weather". Each job gets its own window, up to five at a time, and they take turns, so one
