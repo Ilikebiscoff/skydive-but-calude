@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.17"
+VERSION = "2.18"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -157,6 +157,13 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.18", ["Games: Hands reads the words in a game where it can, so Claude can click a button like \"Singleplayer\" or wait for it.",
+              "Results from a game come with a small picture, so Claude can see where it's got to.",
+              "When you ask for separate things, like a video and a game, Hands tells Claude to use agents.",
+              "Talk while Claude is busy: Hands presses Claude's \"Send now\" button if it can find it. If not, your message waits its turn.",
+              "What Claude was doing on your PC carries on when you send a new message. Stop still stops everything.",
+              "VOICE-TEXT-TO-COME",
+              "The problem report says which tools and agents Claude used."]),
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
               "An agent's picture of its window no longer shows another agent's window by mistake.",
@@ -250,7 +257,7 @@ them do it. Only use `use_screen` when they ask to change monitor.
 - "(Already done: ...)" at the start of a message is what Hands has just done for them. Carry on from \
 there and don't repeat it.
 - Requests can arrive a sentence at a time while they're still talking, and while you're working. Do the \
-part you have straight away. A new message doesn't cancel the ones before it: carry on with those too, and \
+part you have straight away. Unless they pressed Stop, a new message doesn't cancel the ones before it: carry on with those too, and \
 start any you hadn't got to. If it's a separate request, give it its own `job` to run alongside. Results tell \
 you what's still going, so never start that again. If it corrects you, like "no, not that one", call `do` with \
 the same `job`, if it had one, and {"op": "stop"} as the first step, then the right steps.
@@ -1035,6 +1042,8 @@ class Hands:
         done, problem = [], ""
         for a in self.each(args.get("actions") or []):
             try:
+                if a.get("op") == "stop" and done:
+                    raise Refused("stop only works as the first step, so nothing was dropped.")
                 self.tell(self.doing(a))
                 start = time.time()
                 waited = yield from self.patient(a)
@@ -3516,6 +3525,7 @@ class Bar:
     did, acted, claude_at = (), 0.0, 0.0  # instant commands done since you started talking, when, and Claude's last message
     trying, unclear = None, ""  # the one being done now, and one that turned out to be for Claude
     words, knock = threading.Lock(), None  # for telling the server things in order, and that we want to type
+    halted = False  # Stop was pressed, and Claude hasn't heard from us since
     queued, cut = 0, None  # our messages left in the Claude app's queue, and how sending this one now is going
     COLOURS = [HOT, "#2f7de1", "#1f9d61", "#8f5bd9", "#d6417f", "#b07d00"]  # Claude, then jobs 1 to 5
 
@@ -4069,11 +4079,14 @@ class Bar:
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     pointing = " (pointing)" if self._notice(spots) else ""
                     try:
+                        after = "(I pressed Stop, so drop everything I asked for before this.) " if self.halted else ""
                         more = AGENTS if several(text, pc.apps or ()) else ""
                         if more:
                             log("more than one thing, so asked Claude for agents")
-                        sent = type_into_claude(pc, ASK + did + more + text + pointing, lambda: number == self.send_no,
+                        sent = type_into_claude(pc, ASK + after + did + more + text + pointing, lambda: number == self.send_no,
                                                 lambda seen: self._joining(seen, number))
+                        if sent and number == self.send_no:
+                            self.halted = False
                         if sent and self.cut:
                             self._send_now(number, 0.7, was)
                     finally:
@@ -4170,7 +4183,7 @@ class Bar:
         cut = self.cut
         there = cut["busy"] or cut["failed"] or not cut["want"]  # or else Claude was free, and has it already
         self.queued = cut["want"] - cut["pressed"] if there else 0
-        self.order({"joining": cut["at"], "waiting": bool(there and not cut["pressed"])}, number)
+        self.order({"joining": cut["at"], "waiting": bool(there and (self.queued or not cut["want"]))}, number)
         log("Send now: " + (f"pressed {cut['pressed']} of {cut['want']}" if cut["pressed"] else
                             "found, but it couldn't be pressed" if cut["failed"] else
                             "left alone, because a message that isn't from Hands was already waiting" if not cut["want"]
@@ -4218,6 +4231,7 @@ class Bar:
     def stop(self):
         with self.words:  # nothing about an earlier message can be posted after this
             self.send_no += 1
+            self.halted = True
             post(CONTROL, "stop")
         self.s.stop.set()  # an instant command that's under way
         self.did, self.acted = (), 0.0
@@ -4316,7 +4330,9 @@ class Bar:
         if status and self.mode != "panel":
             self.tell(status, 9)
         opened = self.open_in.get()
-        if opened == "talk" and self.ears.model:
+        if opened == "stop":
+            self.stop()
+        elif opened == "talk" and self.ears.model:
             if not self.ears.on:
                 self.summon()
         elif opened:
@@ -4636,7 +4652,7 @@ class Server:
         self.s.stop.set()
         self.stopped_at, self.told = time.time(), False
         self.latest()
-        self.held_back = self.stopped_at - self.waiting < 180
+        self.held_back = self.stopped_at - self.waiting < 1800
         if self.hands:
             self.hands.stopped = True
         for hands in list(self.jobs.values()):  # each one gets told, even if it's thinking just now
@@ -4651,9 +4667,17 @@ class Server:
         if not hands:
             return
         hands.stopped = True
+        self.end_waiting(name, list(self.calls.values()))
         self.s.cursors.pop(name, None)
         post(CURSORS, self.s.cursors.copy())
         log("stopped: one job, from the app window")
+
+    def end_waiting(self, job, calls):
+        """Calls that haven't had their go yet would only start the job again."""
+        for c in calls:
+            for part in [c, *c.parts]:
+                if part.job == job and part.no != self.jobs[job].no:
+                    part.halts = None
 
     def heard(self, word):
         """The pop-up is sending Claude a new message. The app may drop what it was doing for it, and that
@@ -4719,9 +4743,21 @@ class Server:
             return
         if self.knock.take(0):
             self.knock.give()
-        elif not self.hands.pc.menu_open():
+        elif not (pc := self.hands.pc).menu_open():
+            was = self.in_hand()
             self.turn.give()
-            self.turn.take(90)
+            time.sleep(0.01)  # so it's really the pop-up's go next, and not ours again
+            if not self.turn.take(90):
+                raise Refused("Another Claude chat is using the PC. Try again in a moment.")
+            if was and self.in_hand() != was and pc.u.IsWindow(was):  # another chat had a go as well
+                (pc.raise_quietly if self.s.apart else pc.focus)(was)
+
+    def in_hand(self):
+        """The window a plain `do` is working in. (A job always finds its own.)"""
+        try:
+            return None if self.hands.pc.job else self.hands.pc.target().hwnd
+        except Refused:
+            return None
 
     def _poll(self):
         """Hear from the voice bar, tell it what's happening, and keep it open."""
@@ -5049,6 +5085,9 @@ class Server:
         jobs = args.get("jobs") or [args] if name == "do_together" else [args]
         jobs = [j for j in map(self.job_name, jobs) if j]
         if jobs:  # only these: another chat may be busy with the rest
+            for j in jobs:
+                if c and j in self.jobs:
+                    self.end_waiting(j, [c])
             for hands in [self.jobs[j] for j in jobs if j in self.jobs]:
                 if hands.running.locked():
                     hands.stopped = True
@@ -5061,7 +5100,10 @@ class Server:
                         self.hands.stopped = True
             log(f"stopped: {len(jobs)} in the Claude app")
             return
-        others = [x for x in list(self.calls.values()) if x is not c and not x.job and not x.aside]
+        others = [x for x in list(self.calls.values()) if x is not c and not x.job and not x.aside
+                  and x.halts is not None]
+        if c:
+            c.halts = None  # this one never comes back
         self.halt("in the Claude app", cancelled=True)
         for x in others:
             x.halts = self.s.halts
@@ -5936,8 +5978,8 @@ class App(Pane):
                    10, Bar.DIM, gap=(0, 12))
         for name, about, cmd in (
                 ("Repair", "Runs setup again, for when something isn't working.", self.repair),
-                ("Copy problem report", "Copies the version and the last 60 log lines, to paste to Claude. It can "
-                                        "include app and button names, so look before you share it.", self.report),
+                ("Copy problem report", "Copies the version and the last 120 log lines, to paste to Claude. It can "
+                                        "include app, button and agent names, so look before you share it.", self.report),
                 ("Open the Hands folder", "Settings and logs live here.", lambda: os.startfile(HOME))):
             row = self.row(p, (4, 0))
             self.button(row, name, cmd)
@@ -5964,6 +6006,7 @@ class App(Pane):
 
     def stop(self):
         post(CONTROL, "stop")
+        post(OPEN, "stop")  # and the pop-up, which may have a message on its way
 
     def repair(self):
         run_plain()
@@ -6081,7 +6124,10 @@ class App(Pane):
             self.list.config(height=1)
 
     def stop_one(self, name):
-        post(CONTROL, "stop" if name == "Claude" else {"stop": name})
+        if name == "Claude":
+            self.stop()
+        else:
+            post(CONTROL, {"stop": name})
 
     def report(self):
         try:

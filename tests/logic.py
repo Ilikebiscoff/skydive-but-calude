@@ -7,6 +7,7 @@ T=Path(tempfile.mkdtemp()); h.HOME=T
 for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu',POINT='pt').items(): setattr(h,n,T/f)
 I=h.Item
 class Fake:
+    job=None
     def __init__(s): s.win=h.Window(1,'spotify.exe','Spotify','X'); s.items=[I('Button','Search',rect=(0,0,10,10)),I('Button','Delete playlist',rect=(20,0,30,10)),I('Text','Hello',rect=(0,50,9,60))]; s.ev=[]; s.foc=None; s.ans=False; s.under=None; s.asked=[]
     def target(s): return s.win
     front=target
@@ -675,6 +676,13 @@ for when in ('turn','type','ready','enter','press'):
     assert time.time()-t<1 and seen_[-1]=='stop' and not a_.typed and a_.front==5,(when,seen_,a_.typed)
     assert ('enter' in [d[0] for d in a_.did])==(when in ('enter','press')) and ('press' in [d[0] for d in a_.did])==(when=='press') and (when=='enter')<=(b.queued==1),(when,a_.did)
 h.post=real_post
+# after a Stop, the next message says so, once, because Claude may not have heard and an older message can still be in the queue
+a_=App_(busy=False); b=sender(a_); b.stop(); said(b,'open spotify'); said(b,'play jazz'); assert a_.got==['(I pressed Stop, so drop everything I asked for before this.) open spotify','play jazz'],a_.got
+a_=App_(offers=None); b=sender(a_); said(b,'one'); a_.offers='first'; a_.hook=lambda what: what=='press' and setattr(a_,'offers',None); said(b,'two'); assert 'pressed 1 of 2' in logged()[-1] and a_.queue==['two'] and json.loads(h.CONTROL.read_text())['data']['waiting']   # one is still waiting, so a Stop has to hold it back
+a_=App_(offers=None); b=sender(a_); said(b,'one'); a_.offers='first'; said(b,'two'); assert json.loads(h.CONTROL.read_text())['data']['waiting'] is False
+# Stop in the app window reaches the pop-up too, which may have a message on its way
+told_=[]; h.post=lambda p,d: told_.append((p,d)); h.App.stop(None); h.App.stop_one(type('A',(),{'stop':lambda s: told_.append('stop')})(),'Claude'); h.App.stop_one(None,'music'); h.post=real_post
+assert told_==[(h.CONTROL,'stop'),(h.OPEN,'stop'),'stop',(h.CONTROL,{'stop':'music'})],told_
 print('send now ok')
 # what happens to the thing Claude was doing. The Claude app may drop the call: with the pop-up's notice it carries on, without it's a Stop
 def serving(sv):
@@ -715,6 +723,30 @@ for how in ('esc','bar'):
         sv.stopped_at-=30; out=sv.call('do',J('new',op('q'))); assert out[0].startswith(h.STOPPED) and sv.held_back,(how,first,out,sv.held_back)   # Claude hears about it even if the call it was on is long gone, and that goes for a message left in the queue
         sv.stopped_at-=30; assert 'waiting in the queue' in sv.call('do',J('new',op('q')))[0]; h.post(h.CONTROL,'go'); time.sleep(.2); assert 'opened' in sv.call('do',J('new',op('q')))[-1]
 sv,f=alone(); args={'actions':[w(2),key('tab')]}; F=begin(sv,'do',args); later={'actions':[key('enter')]}; G=begin(sv,'do',later); note(); sv.cancel('do',args); sv.halt('Esc twice'); sv.s.stop.clear(); assert 'by the user' in F.result(1)[0] and G.result(1)[0].startswith(h.STOPPED) and not f.ev,f.ev   # "go" straight after: neither the one that carried on nor the one behind it comes back to life
+# every one of several plain calls ends when the Claude app drops them all, in any order
+for order in ((0,1,2),(1,0,2),(2,1,0)):
+    h.post(h.CONTROL,'go'); time.sleep(.2); sv,f=alone(); A_=[{'actions':[w(1.5),key('tab')]},{'actions':[key('enter')]},{'actions':[key('escape')]}]; F=[begin(sv,'do',a) for a in A_]
+    for i in order: sv.cancel('do',A_[i])
+    assert all('top' in x.result(4)[-1] for x in F) and not f.ev,(order,f.ev)
+# stopping one job also ends a call that was waiting for its go, so the job doesn't start again
+for how in ('window','claude'):
+    h.post(h.CONTROL,'go'); time.sleep(.2); sv,d=desk(); serving(sv); a1,a2=J('music',op('x'),w(3),go),J('music',op('again'),go); F,G=begin(sv,'do',a1),begin(sv,'do',a2)
+    if how=='window': h.post(h.CONTROL,{'stop':'music'})
+    else: sv.cancel('do',a1); sv.cancel('do',a2)
+    F.result(4); G.result(4); assert [e[1] for e in d.ev]==['open'],(how,d.ev)
+    assert 'opened' in sv.call('do',J('music',op('new')))[-1]   # asked for again, it works
+# a message queued a while ago is still held back; and "stop" in the middle of a list says it did nothing
+h.post(h.CONTROL,'go'); time.sleep(.2); sv,d=desk(); serving(sv); note(time.time()-600); time.sleep(.2); h.post(h.CONTROL,'stop'); time.sleep(.2); assert sv.held_back
+h.post(h.CONTROL,'go'); time.sleep(.2); assert 'nothing was dropped' in sv.call('do',J('c',op('z'),{'op':'stop'}))[0]
+# two chats: the other one gets in while this one lets the pop-up type. It carries on in its own window, or not at all
+class Two(Fake):
+    front_=[1]; job=None; u=type('U',(),{'IsWindow':lambda s,x: True})()
+    def target(s): return h.Window(Two.front_[0],f'{Two.front_[0]}.exe','T','X')
+    front=target
+    def focus(s,x): Two.front_[0]=x
+    def key(s,m,k): s.ev.append((k,Two.front_[0]))
+h.post(h.CONTROL,'go'); time.sleep(.2); sv=serving(h.Server()); f=Two(); sv.hands=h.Hands(f,sv.s); F=begin(sv,'do',{'actions':[w(1.2),key('tab')]}); sv.knock.take(1); assert sv.turn.take(1); Two.front_[0]=2; sv.knock.give(); sv.turn.give(); F.result(4); assert f.ev==[('tab',1)],f.ev
+take_=sv.turn.take; sv.turn.take=lambda t: take_(.3 if t==90 else t); f.ev.clear(); F=begin(sv,'do',{'actions':[w(1.2),key('tab')]}); sv.knock.take(1); assert take_(1); sv.knock.give(); assert 'Another Claude chat' in F.result(4)[0] and not f.ev,(F.result(),f.ev)
 # stopping inside the Claude app also ends what was carrying on
 sv,d=desk(); serving(sv); args=J('music',op('x'),w(3),go); F=begin(sv,'do',args); note(); sv.cancel('do',args); other=J('b',op('y'),w(3)); G=begin(sv,'do',other); sv.joined=0; h.post(h.CONTROL,'go'); time.sleep(.2); sv.cancel('do',other); assert 'by the user' in F.result(1)[0] and 'by the user' in G.result(1)[0],(F.result(),G.result())
 # two servers at once: both hear the notice, and each only keeps its own things going
