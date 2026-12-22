@@ -1,25 +1,88 @@
-## _shell 0.0s Window(hwnd=459384, exe='javaw.exe', title='Minecraft 1.21.4', cls='TkTopLevel') True (68, 71, 922, 551) (60, 40, 930, 559) 0.0
-347 444  fie—Create ['Oel.ete'] True 0.12
-    [[], [], [], ['Clel.et.e'], [], ['it', 'fie—C'], [], ['it', 'fie—C']]
-347 444 hover fie—Create ['O el.et.e', 'O el.et.e', 'Oel.ete'] True 0.13
-    [['O el.et.e'], ['O el.et.e'], [], ['Oel.ete'], [], ['it', 'fie—C'], [], ['it', 'fie—C']]
-269 300  None [] False 0.08
-    [[], [], [], [], [], [], [], []]
-269 300 hover None [] False 0.11
-    [[], [], [], [], [], [], [], []]
-367 444  fie—Create ['Delete'] True 0.11
-    [[], [], [], [], [], ['ae-Cn'], ['fie—Crl'], []]
-367 444 hover fie—Create ['Oel.et.e', 'Oel.et.e'] True 0.12
-    [[], [], ['Oel.et.e'], ['Oel.et.e'], [], ['ae-Cn'], ['fie—Cr'], []]
-327 444  Edit ['Edit', 'idit'] False 0.10
-    [[], [], [], [], [], [], ['idit'], ['idit']]
-327 444 hover Edit ['Idit', 'Edit', 'idit'] False 0.10
-    [[], [], [], [], [], ['idiV'], ['idit'], ['idit']]
-nd y, word for word.
-2026-12-22 21:11:09  game: do, 5 steps
-2026-12-22 21:11:10  game: clicked PLAY
-2026-12-22 21:11:22  game: found Singleplayer, 13s
-2026-12-22 21:11:23  game: clicked Singleplayer
-2026-12-22 21:11:23  game: found Create New World, 1s
-2026-12-22 21:11:24  game: clicked My survival
+## do {"job": "game", "actions": [{"op": "click", "x": 355, "y": 475}]} 0.0-0.6s
+Done: nothing.
+Stopped at click: Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.
+<screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[38] Words Search...
+[39] Words Mg survival
+[40] Words survival.
+[41] Words A:EIEI
+[64] Words Survival. Made, Wer•sian: 1121.4
+[60] Words Neu Norld
+[61] Words New World
+[45] Words 4:31
+[65] Words Survival Mode, Version: 1.ZiA
+[47] Words Selected World
+[58] Words Create Neu L40rld
+[48] Words Edit
+[50] Words fie—Create
+[51] Words Back
+[52] Words Select World
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+[picture look_game_1.jpg]
 
+## do {"job": "game", "actions": [{"op": "click", "x": 355, "y": 475, "label": "Delete"}]} 3.0-24.3s
+Done: nothing.
+Stopped at click: The user declined this. Stop and ask what they want.
+<screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[69] Words Search..,
+[52] Words Select World
+</screen>
+
+## _shell 4.5s second chat ready 21:11:55
+plain 0.7s 21:11:56 Done: opened *Untitled - Notepad. Stopped at type: The user has a question from Hands to answer first. Try again after that. <screen> Window: *Untitled - Notepad (notepad
+job 17.1s 21:12:13 Done: opened Calculator; clicked Clear; clicked 8; clicked Add; clicked 8; clicked Equals. <screen> Window: Calculator (win32calc.exe) [1] Text Running History [2] Text M
+
+
+## do {"job": "sum", "actions": [{"op": "open", "name": "calculator"}, {"op": "click", "names": ["Clear", "7", "Add", "7", "Equals"]}]} 7.0-25.1s
+Done: opened Calculator; clicked Clear; clicked 7; clicked Add; clicked 7; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[1] Text Running History
+[2] Text Memory
+[3] Text Result = '14'
+[40] Text 14
+[5] Button Memory clear
+[6] Button Backspace
+[7] Button 7
+[8] Button 4
+[9] Button 1
+[10] Button 0
+[11] Button Memory recall
+[12] Button Clear entry
+[13] Button 8
+[14] Button 5
+[15] Button 2
+[16] Button Memory store
+[17] Button Clear
+[18] Button 9
+[19] Button 6
+[20] Button 3
+[21] Button Decimal separator
+[22] Button Memory add
+[23] Button Negate
+[24] Button Divide
+[25] Button Multiply
+[26] Button Subtract
+[27] Button Add
+[28] Button Memory subtract
+[29] Button Square root
+[30] Button Percentage
+[31] Button Reciprocal
+[32] Button Equals
+[33] MenuItem System
+[34] Button Minimize
+[35] Button Maximize
+[36] Button Close
+[37] MenuItem View
+[38] MenuItem Edit
+[39] MenuItem Help
+</screen>
+
+## _snap 14.0s taken
+
+## _answer 22.0s asked 'Let Claude click "Delete / O el.et.e / Oel.ete" in Minecraft 1.21.4?', answered no

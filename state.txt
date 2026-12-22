@@ -5,3 +5,4 @@ game window open
 menu up after 8s
 clicked Singleplayer
 clicked New World
+lost the focus
