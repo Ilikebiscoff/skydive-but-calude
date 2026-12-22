@@ -8,3 +8,9 @@ clicked New World
 lost the focus
 launcher splash
 launcher window open
+clicked PLAY
+game window open
+menu up after 8s
+clicked Singleplayer
+clicked My survival
+lost the focus

@@ -107,3 +107,20 @@
 2026-12-22 21:20:38  m: do, 2 steps
 2026-12-22 21:20:38  m: REFUSED No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.
 2026-12-22 21:20:43  stopped: from the bar
+2026-12-22 21:21:02  speech ready on cpu: base.en
+2026-12-22 21:21:03  k: do, 2 steps
+2026-12-22 21:21:03  k: opened Minecraft Launcher
+2026-12-22 21:21:05  k: found Installations, 1s
+2026-12-22 21:21:07  k: do, 3 steps
+2026-12-22 21:21:08  k: clicked PLAY
+2026-12-22 21:21:20  k: found Singleplayer, 13s
+2026-12-22 21:21:20  k: REFUSED The last picture was of a different window, so x and y don't fit this one. Use the new picture.
+2026-12-22 21:21:24  k: do, 3 steps
+2026-12-22 21:21:25  k: clicked Singleplayer
+2026-12-22 21:21:25  k: found Create New World, 1s
+2026-12-22 21:21:26  k: clicked My survival
+2026-12-22 21:21:28  k: do, 1 step
+2026-12-22 21:21:30  m: do, 2 steps
+2026-12-22 21:21:31  m: REFUSED No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.
+2026-12-22 21:21:34  stopped: from the bar
+2026-12-22 21:21:34  k: REFUSED The user pressed stop. Do nothing more until they ask for something new.
