@@ -193,7 +193,7 @@ except BaseException as e:
 h.Ears.start=lambda s:None
 try:  # "While I talk": the real pop-up sends to the stand-in app without waiting for you to finish
     cu=ctypes.windll.user32; cu.ShowWindow(cu.FindWindowW(None,'Claude'),9); time.sleep(5); SENT.write_text('')
-    h.save_settings(live=False); b=h.Bar(); b.alone=-999; b.switch_live(); b.s.speaking.set(); at={}; t0=time.time()
+    h.save_settings(live=False,instant=False); b=h.Bar(); b.alone=-999; b.switch_live(); b.s.speaking.set(); at={}; t0=time.time()
     def flip(): b.ears.on=not b.ears.on; return b.ears.on
     b.ears.toggle=flip; b.ears.lost=lambda: False; b.summon(talk=False); b.toggle_mic()
     say=lambda t: b.s.ui.put(('heard',t))
@@ -254,5 +254,21 @@ try:  # out loud: recorded speech, at talking speed, through the real pop-up wit
     ok('out loud: starts while you are still talking',got and got[0][0]<T['talking ends'] and 'notepad' in got[0][1].lower(),got[:1])
     ok('out loud: nothing lost',all(x in words for x in ('notepad','milk','eggs','bread','calculator')) and ('nine' in words or '9' in words),words)
     ok('out loud: the mic turns itself off',4<T.get('mic off',0)-T['talking ends']<12,T)
+except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
+try:  # instant commands, out loud: one breath, no pauses
+    for n_ in ('notepad.exe','win32calc.exe','CalculatorApp.exe'): subprocess.run(['taskkill','/f','/im',n_],capture_output=True)
+    ps3=ps.replace('s.wav','s3.wav').replace('Open Spotify, and play some jazz. Then turn the volume down a little bit.','Open Notepad and then find a recipe for pancakes with blueberries and maple syrup for six people'); assert ps3!=ps
+    subprocess.run(['powershell','-NoProfile','-Command',ps3],check=True); w=wave.open('s3.wav'); a2=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype('float32')/32768
+    a2=a2[:np.nonzero(np.abs(a2)>.01)[0][-1]+1]; SENT.write_text(''); h.save_settings(live=False,instant=True); b=h.Bar(); b.alone=-999; E=b.ears; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]; fw=ctypes.windll.user32.FindWindowW
+    def watch4():
+        now=round(time.time()-T['start'],1); fw('Notepad',None) and T.setdefault('notepad opens',now); L=SENT.read_text().splitlines()
+        while len(got)<len(L): got.append((now,L[len(got)]))
+        if now<30 and not got: b.root.after(50,watch4)
+        else: b.root.after(500,b.root.destroy)
+    E.toggle=mic; E.lost=lambda: False; b.summon(talk=False); b.root.after(4000,lambda:(b.toggle_mic(),b.root.after(100,watch4))); b.root.mainloop(); print('  one breath:',got,T,'listening ahead takes',round(E.took,2),'s')
+    ok('instant: opens Notepad itself','notepad opens' in T,T); ok('instant: Claude gets the rest, and knows',got and 'Already done: Open Notepad' in got[0][1] and 'pancakes' in got[0][1],got)
+    b=h.Bar(); b.root.update(); [time.sleep(.1) for _ in range(50) if not (b.pc and b.pc.apps)]; b.claude_at=0; go_=lambda t: b.pool.submit(b._instant,h.instant(t,b.pc.apps)[0],b.send_no).result(30); t=time.time(); r1=go_('open calculator'); t1=time.time()-t
+    t=time.time(); r2=[go_('click 7'),go_('click add'),go_('click 8'),go_('click equals')]; t2=time.time()-t; seen_=[i.name+i.value for i in b.pc.scan(b.pc.target().hwnd)]; ok('instant: opens and clicks',r1 and all(r2) and any('15' in x for x in seen_),f'open {t1:.2f}s, 4 clicks {t2:.2f}s {r1} {r2}')
+    t=time.time(); r3=go_('turn it down a bit'); ok('instant: volume key',r3,f'{time.time()-t:.2f}s'); ok("instant: won't guess",not go_('click nothing like this') and h.instant('click delete',b.pc.apps) is None); b.root.destroy()
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 h.save_settings(live=False); print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)

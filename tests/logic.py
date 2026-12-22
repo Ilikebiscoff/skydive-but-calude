@@ -128,6 +128,43 @@ b.s.speaking.clear(); b.s.last_speech-=2; turn(b); assert len(b.sent)==3 and b.e
 b.live_sent-=20; b.s.last_speech-=20; turn(b); assert not b.ears.on and 'Stopped listening.' in b.told and not b.send_now      # quiet for long: mic off
 b=bar(); b.s.speaking.clear(); b.s.last_speech=0; turn(b); assert b.ears.on                                                    # but not before you've begun
 b=bar(); b.s.speaking.clear(); b.pending=['Open the']; b.ears.on=False; b.send_now=True; turn(b); assert b.sent==['Open the'] and not b.send_now  # finished by hand
+b=bar(); b.pending=['search for cheap flights and then open the first one and then']; turn(b); assert b.sent==['search for cheap flights and then open the first one'] and not b.pending and b.ears.on   # a joining word sends what's before it
+b=bar(); b.pending=['search for cheap flights and then open the']; turn(b); assert b.sent==['search for cheap flights'] and b.pending==['open the'],(b.sent,b.pending)
+# instant commands: only what's completely clear
+A={'Spotify':1,'Notepad':1,'Google Chrome':1,'Word':1,'WordPad':1,'Paint':1,'Paint 3D':1,'Uninstall Zoom':1}; ins=lambda t: h.instant(t,A); act=lambda t: ins(t) and ins(t)[0]
+for t,want in {'Open Spotify.':'Spotify','um, can you open Chrome please':'Google Chrome','launch the notepad app':'Notepad','Open word':'Word','open my music':'music'}.items(): assert act(t)=={'op':'open','name':want} and ins(t)[1],(t,ins(t))
+for t,k in {'pause the music':'pause','Next song.':'next','skip this song':'next','turn it up':'up','Turn the volume down a little bit.':'down','volume up':'up','mute it':'mute','turn down the volume':'down'}.items(): assert act(t)['keys']==k and act(t)['op']=='media',(t,ins(t))
+assert act('scroll down a lot')=={'op':'scroll','direction':'down','amount':10} and act('open youtube')['url']=='https://www.youtube.com' and act('go to bbc.co.uk')['url']=='https://bbc.co.uk' and act('google salt & pepper')['url'].endswith('q=salt+%26+pepper') and act('go back')['keys']=='alt+left' and not ins('go back')[1] and ins('click Play')==({'op':'click','name':'play'},False)
+for t in ("don't open Spotify",'open Zoom','open 3d','Open the file I saved yesterday','open Spotify and play some jazz','click this','click yes','click delete','press buy now','play some jazz','turn it','up','type hello','google maps','search for lofi','uninstall spotify','write scroll down','','please'): assert ins(t) is None,(t,ins(t))
+sp=lambda t: (h.split_off(t) or (None,None))[:2]
+for t,want in {'open Spotify and then play some jazz':('open Spotify','play some jazz'),'Open Spotify. And then play jazz':('Open Spotify','play jazz'),'open Notepad and type salt and pepper':('open Notepad','type salt and pepper'),'open Spotify, then':('open Spotify',''),'pause and open chrome':('pause','open chrome'),'open chrome also scroll down':('open chrome','scroll down')}.items(): assert sp(t)==want,(t,sp(t))
+for t in ('search for salt and pepper','type hello and then goodbye','tell Sam to come over and then open the gift',"if it's open then close it",'open Spotify','then open Spotify','look up rock and roll'): assert sp(t)==(None,None),(t,sp(t))
+words=[(' Open',0,.3),(' Spotify,',.3,1.0),(' and',1.2,1.3),(' then',1.3,1.5),(' play',1.5,1.8)]; assert abs(h.cut_at(words)-1.1)<1e-9 and h.cut_at(words[:2]) is None and h.cut_at([]) is None
+c,ph,sp_=mk(); c.count=0; secs(c,1,.1); c.cut=(0,10); secs(c,.03,.1); assert len(ph)==1 and c.buf and c.count==1; c.cut=(0,5); secs(c,.03,.1); assert len(ph)==1   # cut early once, and never on an old phrase
+# the pop-up doing them
+class Pool:
+    def submit(s,f,*a):
+        F=h.concurrent.futures.Future(); F.set_result(f(*a)); return F
+def quickbar(live=False,ok=True):
+    b=bar(); b.live=live; b.pc=type('P',(),{'apps':A})(); b.pool=Pool(); b.acts=[]; b._instant=lambda a,n:(b.acts.append(a),ok)[1]; b.listening=lambda t: None; b.show=lambda *a,**k:None; b.send_no=0; b.claude_at=0; return b
+b=quickbar(); b.pending=['Open Spotify and then play some jazz']; assert b.quicken(True) and b.pending==['play some jazz']; assert not b.quicken(True) and b.did==('Open Spotify',) and b.acts==[{'op':'open','name':'Spotify'}]
+b=quickbar(ok=False); b.pending=['Open Spotify and then play some jazz']; b.quicken(True); b.quicken(True); assert b.pending[0].startswith('Open Spotify and then') and len(b.acts)==1 and not b.did; assert not b.quicken(True) and len(b.acts)==1   # it couldn't: Claude gets every word, once
+b=quickbar(); b.pending=['click Play']; assert not b.quicken(True) and not b.acts; b.s.speaking.clear(); b.s.last_speech=time.time()-3; b.quicken(True); assert b.acts   # a click waits until you've finished
+b.quicken(True); assert not b.ears.on and 'Done.' in b.told   # nothing left for Claude: the mic goes off by itself
+b=quickbar(); b.pending=['play some jazz','and then open Spotify']; b.quicken(True); assert not b.acts   # never out of order
+b=quickbar(); b.pending=['open Spotify']; b.quicken(True); b.send_no+=1; b.quicken(True); assert not b.did   # stopped meanwhile
+h.save_settings(instant=False); b=quickbar(); b.pending=['open Spotify']; assert not b.quicken(True) and not b.acts; h.save_settings(instant=True)
+b=quickbar(); b.did=('Open Spotify',); b.entry=type('E',(),{'delete':lambda *a:None})(); b.before=None; b.trail=[]; b._send=lambda *a: a; b.mouse_at=lambda:(0,0); h.Bar.send(b,'play jazz'); r_=b.sending.result(); assert r_[0]=='play jazz' and r_[3]=='(Already done: Open Spotify.) ' and not b.did,r_
+# and the rules still hold
+q=Fake(); q.media=lambda vk,n: q.ev.append(('media',vk,n)); s_=h.Shared(); I_=h.Instant(q,s_); I_.go({'op':'media','keys':'down','amount':3}); assert q.ev==[('media',0xAE,3)]; q.ev.clear()
+I_.go({'op':'click','name':'search'}); assert q.ev==[('click',5,5)] and s_.ui.get()[1].startswith('Hands ')
+def no(a):
+    q.ev.clear()
+    try: h.Instant(q,s_).go(a)
+    except h.Refused: assert not q.ev and not q.asked; return True
+q.asked=[]; q.items.append(I('Button','Search',rect=(50,0,60,10))); assert no({'op':'click','name':'search'})   # two of them
+assert no({'op':'click','name':'delete playlist'}) and no({'op':'click','name':'nope'})   # it never asks: that's for Claude
+q.win=h.Window(4,'powershell.exe','x',''); assert no({'op':'key','keys':'ctrl+v'}); s_.stop.set(); q.win=h.Window(1,'a.exe','A',''); assert no({'op':'media','keys':'up'})
 print('live ok')
 # server rules with a stand-in lock
 class L:
@@ -220,7 +257,7 @@ sv.s.points[h.FIRST_POINT]['name']='Delete'; assert 'declined' in c() and ('clic
 sv.s.points[h.FIRST_POINT]['hwnd']=99; assert 'has closed' in c()
 h.post(h.POINT,{'things':[thing()],'picture':None,'at':time.time()-900}); assert "weren't pointing" in sv.call('pointed_at',{})[0]
 h.post(h.POINT,{'things':[thing()],'picture':'aGk=','at':time.time()}); h.save_settings(pointing=False); out=sv.call('pointed_at',{}); assert len(out)==1 and 'turned pointing off' in out[0] and not sv.s.points   # switched off: nothing is told
-b=h.Bar.__new__(h.Bar); b.entry=type('E',(),{'delete':lambda *a:None})(); b.show=b.say=lambda *a,**k:None; b.before=None; b.send_no=1; b.pool=type('P',(),{'submit':lambda s,f,*a: a[-1]})(); b.mouse_at=lambda:(7,7)
+b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.entry=type('E',(),{'delete':lambda *a:None})(); b.show=b.say=lambda *a,**k:None; b.before=None; b.send_no=1; b.pool=type('P',(),{'submit':lambda s,f,*a: a[-1]})(); b.mouse_at=lambda:(7,7)
 b.trail=[]; b.send("What's this?"); assert b.sending==[]; h.save_settings(pointing=True); b.send("What's this?"); assert b.sending==[(7,7)]; b.send('Open Notepad.'); assert b.sending==[]
 assert 'Button Play' in sv.call('pointed_at',{})[0]; said=[]; b.tell=said.append; b.switch_pointing(); assert not h.points() and 'off' in said[0]; b.switch_pointing(); assert h.points() and 'is on' in said[1]
 print('pointing ok')

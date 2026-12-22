@@ -37,7 +37,11 @@ removes Hands, its settings, its logs and (if you leave that ticked) its 2.5 GB 
 extension out in the Claude app yourself, and the window tells you how. You never need to uninstall to
 update.
 
-**While I talk:** with this on, the mic stays on and each finished sentence goes to Claude straight
+**Instant commands:** Hands does simple things itself, without waiting for Claude: "open Spotify", "turn it
+down", "next song", "scroll down", "google pancake recipes", "click Play". Anything unclear or risky goes to Claude as
+usual. Turn them off in Settings.
+
+**While I talk:** say "and then", "then" or "after that" and the part before it is sent straight away. With this on, the mic stays on and each finished sentence goes to Claude straight
 away. If Claude is still busy, your next words wait until it's free. The mic turns off after 6 seconds
 of quiet, or press Ctrl+Alt+H. It can also hear music and other people, so headphones help.
 

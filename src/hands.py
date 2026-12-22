@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.15"
+VERSION = "2.16"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -91,6 +91,19 @@ STOP_ONLY = re.compile(r"^\W*(stop|cancel|abort)(\W+(it|that|now|everything|plea
 UNFINISHED = re.compile(r"\b(a|an|the|my|your|his|her|their|this|and|or|but|so|then|to|for|from|with|of|in|on|"
                         r"at|by|into|about|called|named|saying|says|if|when|because|um|uh|er|like|that|next|also|"
                         r"some|is|are|please|can you|could you|i want|i want you)\W*$", re.I)
+# Words that join two requests. "And" could be part of one ("salt and pepper"), so it needs a doing word after it.
+DOING = (r"(?:open|launch|start|play|pause|skip|click|press|tap|type|write|search|google|look up|find|go to|go back|"
+         r"scroll|close|save|turn|mute|unmute|make|add|show|tell|send|email|message|copy|paste|undo|put|move|read|set)")
+CONNECTOR = re.compile(r"[,.;]?\s+(?:(?:and\s+)?(?:then|after that)\b|(?:and\s+also|also|and)\s+(?=(?:please\s+|"
+                       rf"can you\s+|could you\s+)?{DOING}\b))[,.]?\s*", re.I)
+# Never cut these up: the joining word may be part of the message, or the rest may depend on the "if".
+ONE_PIECE = re.compile(r"\b(type|write|say|tell|message|text|email|e-mail|reply|send|post|note|remind|dictate|called|"
+                       r"if|when|unless|until|once)\b", re.I)
+POLITE = re.compile(r"^\W*((um|uh|okay|ok|hey|so|now|please|claude|just|and|then|also|after that|can you|could you|"
+                    r"would you|i want you to)\b\W*)+|(\W+(please|for me|now|thanks|thank you))*\W*$", re.I)
+MEDIA = {"mute": 0xAD, "down": 0xAE, "up": 0xAF, "next": 0xB0, "back": 0xB1, "pause": 0xB3}
+SAID_KEYS = {"go back": "alt+left", "go forward": "alt+right", "new tab": "ctrl+t", "open a new tab": "ctrl+t",
+             "copy": "ctrl+c", "paste": "ctrl+v", "undo": "ctrl+z", "select all": "ctrl+a", "save": "ctrl+s"}
 CLAUDE_BUSY = re.compile(r"^\W*stop( (response|responding|generating|claude))?\W*$", re.I)  # its Stop button
 # Words that mean "look where my mouse is", but not "this evening" or "tell Sam that I'm late".
 POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month|year|time)\b)|these|those)\b|"
@@ -119,6 +132,8 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.16", ["Instant commands: Hands does simple things itself while you talk, like \"open Spotify\" or \"turn it down\".",
+              "While I talk: say \"and then\" and the part before it goes to Claude straight away."]),
     ("2.15", ["Clicks follow each other faster: Claude plans a run of them, and Hands re-checks one button instead of re-reading the window.",
               "Uses less of your plan: Claude can ask for just the part of the screen it needs."]),
     ("2.14", ["Give it a list of tasks and several agents share them, without you asking for agents."]),
@@ -184,6 +199,8 @@ extra one keeps the user waiting.
 - Use keyboard shortcuts when they're quicker. When finished, say so in one short sentence.
 - If they ask how to do something, or to be shown, use `show` to point at the screen and let \
 them do it. Only use `use_screen` when they ask to change monitor.
+- "(Already done: ...)" at the start of a message is what Hands has just done for them. Carry on from \
+there and don't repeat it.
 - Requests can arrive a sentence at a time while they're still talking. Do the part you have \
 straight away. A follow-up carries on from, or corrects, what came before.
 - Their words often come from speech recognition, which mishears names. Use context.
@@ -335,6 +352,8 @@ class Shared:
 # Hands: what Claude can do, and the rules about it
 # =====================================================================
 class Hands:
+    who = "Claude"
+
     def __init__(self, pc, shared):
         self.pc, self.s = pc, shared
         self.ids, self.next_id = {}, 1
@@ -609,7 +628,7 @@ class Hands:
         done = fn(a)
         self.dirty = True
         self.pc.hand_back()
-        self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"Claude {done}"))
+        self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
         return done
 
@@ -728,6 +747,12 @@ class Hands:
         self.confirm(f"Let Claude do something in {win.title[:60]} that could delete what's selected there?")
         if not self.s.apart:
             self.pc.focus(win.hwnd)
+
+    def op_media(self, a):
+        """The play and volume keys. They don't touch any window."""
+        self.pc.media(MEDIA[a["keys"]], max(1, min(10, int(a.get("amount") or 1))))
+        return {"pause": "pressed play/pause", "mute": "pressed mute", "next": "skipped to the next one",
+                "back": "went back one"}.get(a["keys"], f"turned the volume {a['keys']}")
 
     def op_scroll(self, a):
         win = self.pc.front()
@@ -890,6 +915,27 @@ class Hands:
         if name == "read_screen":
             return self.read(args)
         return self.run(name, args)
+
+
+class Instant(Hands):
+    """The pop-up doing something simple itself. The same rules as Claude, except that it never asks:
+    anything that needs asking about goes to Claude instead."""
+    who = "Hands"
+
+    def tell(self, text, spot=None, busy=True):
+        pass  # the cursors belong to Claude
+
+    def confirm(self, question):
+        raise Refused("That needs asking about first.")
+
+    def go(self, a):
+        if a["op"] == "click":  # only if there's exactly one thing with that name
+            self.scan()
+            hits = [n for n, i in self.items.items() if plain(i.name) == plain(a["name"]) and i.kind != "Text"]
+            if len(hits) != 1:
+                raise Refused("It isn't clear what to click.")
+            a = {"op": "click", "id": hits[0]}
+        return self.act(a)
 
 
 def finish(pieces):
@@ -1546,6 +1592,11 @@ class PC:
         self.send(ev + [self.kev(MOD[m], flags=2) for m in reversed(mods)])
         time.sleep(0.03)
 
+    def media(self, vk, times):
+        for _ in range(times):
+            self.send([self.kev(vk, flags=1), self.kev(vk, flags=3)])
+            time.sleep(0.01)
+
     def wheel(self, hwnd, n):
         l, t, r, b = self.rect(hwnd)
         if self.s.apart:
@@ -2003,6 +2054,76 @@ def my_app(kind, apps, browser=lambda: None):
     return next((low.get(n.lower(), n) for n in [kind, *APP_KINDS[kind][1]] if n.lower() in low or n in SITES), None)
 
 
+def split_off(text):
+    """The first request in what's been said, once a joining word shows it's finished: (request, the rest,
+    where the joining word starts). None if there's only one so far, or it's not safe to cut."""
+    for m in CONNECTOR.finditer(text):
+        first = text[:m.start()].strip()
+        if ONE_PIECE.search(first):
+            return None
+        if len(first.split()) > 1 or instant(first, {}):
+            return first, text[m.end():], m.start()
+    return None
+
+
+def said_so_far(text):
+    """Everything up to the last joining word, and what comes after it."""
+    at = end = 0
+    while got := split_off(text[at:]):
+        at, end = len(text) - len(got[1]), at + got[2]
+    return text[:end].strip(), text[at:]
+
+
+def instant(said, apps):
+    """Something simple enough for Hands to do without Claude: (action, is it safe to do before you've
+    finished?). None for everything else, and for anything that isn't completely clear."""
+    said = POLITE.sub("", said).strip().lower()
+    if not said or RISKY.search(said):
+        return None
+    song = r"( (the |this |my )?(music|song|track|video|it))?"
+    few = 3 if re.search(r"\b(little|bit|slightly)\b", said) else 10 if re.search(r"\b(lot|way)\b", said) else 5
+    much = r"( (a |way )?(little|bit|little bit|lot|slightly))?"
+    for word, how in (("pause", rf"(pause|resume|unpause){song}"), ("mute", r"(un)?mute( (it|the sound))?"),
+                      ("next", r"(skip( (this|the))?( song| track)?|(play )?(the )?next (song|track))"),
+                      ("back", r"(play )?(the )?(previous|last) (song|track)")):
+        if re.fullmatch(how, said):
+            return {"op": "media", "keys": word}, True
+    loud = r"(?:the |my )?(?:volume|music|sound|it)"
+    m = re.fullmatch(rf"(?:turn {loud} (up|down)|turn (up|down) {loud}|volume (up|down)){much}", said)
+    if m:
+        return {"op": "media", "keys": m[1] or m[2] or m[3], "amount": few}, True
+    if POINTING.search(said):  # "click this": Claude has to look at what your mouse is on
+        return None
+    m = re.fullmatch(rf"scroll (up|down){much}", said)
+    if m:
+        return {"op": "scroll", "direction": m[1], "amount": few}, True
+    key = SAID_KEYS.get(re.sub(r" (it|that)$", "", said))
+    if key:
+        return {"op": "key", "keys": key}, False
+    m = re.fullmatch(r"(?:google|search (?:google|online|the web|the internet) for) (.+)", said)
+    if m and not re.match(r"(maps|docs|drive|chrome|sheets|slides|calendar|photos|earth)\b", m[1]):
+        from urllib.parse import quote_plus
+        return {"op": "url", "url": "https://www.google.com/search?q=" + quote_plus(m[1])}, False
+    m = re.fullmatch(r"(?:open(?: up)?|launch|start|go to|switch to) (?:(?:the|my) )?(.+?)(?: app| website)?", said)
+    if m:
+        want = m[1]
+        if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|co\.uk|org|org\.uk|net|io|tv|gov|gov\.uk|edu|ac\.uk)", want):
+            return {"op": "url", "url": "https://" + want}, False
+        site = next((SITES[n] for n in SITES if n.lower().removesuffix(" (website)") == want), None)
+        if kind_of(want):
+            return {"op": "open", "name": want}, True
+        low = {n.lower(): n for n in apps}
+        word = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)")
+        hits = [want] if want in low else [n for n in low if len(want) > 2 and word.search(n) and "uninstall" not in n]
+        if len(hits) == 1:  # two or more: Claude can work out which
+            return {"op": "open", "name": low[hits[0]]}, True
+        return ({"op": "url", "url": site}, True) if site else None
+    m = re.fullmatch(r"(?:click|press|tap)(?: on)?(?: the)? (.+?)(?: button| link| tab)?", said)
+    if m and len(m[1].split()) < 7 and not GENERIC.match(m[1]):
+        return {"op": "click", "name": m[1]}, False
+    return None
+
+
 def my_apps_text():
     """Your picks, for Claude. It opens by kind, so a pick changed later still works."""
     picks = "; ".join(f"{k}: {clean(v, 60)}" for k, v in my_apps().items())
@@ -2153,6 +2274,7 @@ class Chopper:
         self.pre = collections.deque(maxlen=8)
         self.silent = 0
         self.paused = True  # did the last phrase end at a pause, or was it cut for being long?
+        self.count, self.cut = 0, None  # phrases so far, and (which phrase, where) to cut one early
 
     def feed(self, block):
         import numpy as np
@@ -2173,6 +2295,10 @@ class Chopper:
         self.buf.append(block)
         self.levels.append(level)
         self.silent = 0 if loud else self.silent + 1
+        cut, self.cut = self.cut, None
+        if cut and cut[0] == self.count and 6 < cut[1] < len(self.buf):
+            self.paused = True  # one request has ended and you've gone straight on to the next
+            self.emit(cut[1])
         if self.silent >= self.pause:
             self.flush()
         elif len(self.buf) >= self.longest:
@@ -2189,6 +2315,7 @@ class Chopper:
     def emit(self, n):
         import numpy as np
         head, self.buf, self.levels = self.buf[:n], self.buf[n:], self.levels[n:]
+        self.count += 1
         if len(head) - self.silent > 6:
             self.on_phrase(np.concatenate(head))
 
@@ -2206,6 +2333,7 @@ class Ears:
         self.before = ""
         self.live = False  # "While I talk"
         self.batch = 0  # goes up on Stop, so older speech is thrown away
+        self.peeked, self.took = (0, 0, 0.0), 0.0  # the last listen ahead: (phrase, blocks, when), and how long it took
 
     def start(self):
         threading.Thread(target=self.work, daemon=True).start()
@@ -2254,7 +2382,15 @@ class Ears:
     def work(self):
         self.load()
         while True:
-            batch, audio, paused = self.jobs.get()
+            try:
+                batch, audio, paused = self.jobs.get(timeout=0.1)
+            except queue.Empty:
+                try:
+                    self.peek()
+                except Exception as e:
+                    log(f"listening ahead: {type(e).__name__}: {e}")
+                    self.took = 9.0
+                continue
             try:
                 text = self.transcribe(audio) if self.model and batch == self.batch else ""
                 if text and batch == self.batch:
@@ -2266,6 +2402,25 @@ class Ears:
             finally:  # ("heard" goes first, so once nothing's left here every word is on its way)
                 with self.s.lock:
                     self.s.transcribing -= 1
+
+    def peek(self):
+        """Listen ahead while you're still talking, and cut at a joining word like "and then", so the part
+        before it doesn't have to wait for a pause. Skipped if this PC is too slow for it."""
+        import numpy as np
+        c = self.chop
+        if not (self.on and c and self.model) or self.took > 0.6:
+            return
+        count, buf = c.count, list(c.buf)
+        was, had, when = self.peeked
+        now = time.time()
+        if len(buf) < 40 or was == count and len(buf) - had < 15 or now - when < self.took * 3:
+            return
+        parts, _ = self.model.transcribe(np.concatenate(buf), language="en", beam_size=1, word_timestamps=True,
+                                         condition_on_previous_text=False, initial_prompt=self.before or None)
+        at = cut_at([(w.word, w.start, w.end) for p in parts for w in p.words or []])
+        self.took, self.peeked = time.time() - now, (count, len(buf), time.time())
+        if at:
+            c.cut = count, int(at / 0.03)
 
     def transcribe(self, audio):
         parts, _ = self.model.transcribe(
@@ -2320,6 +2475,19 @@ class Ears:
 # =====================================================================
 # Bar: the voice bar, which runs as its own program
 # =====================================================================
+def cut_at(words):
+    """Where to cut, in seconds: between a finished request and the joining word after it."""
+    text, starts = "", []
+    for word, _, _ in words:
+        starts.append(len(text))
+        text += word if word.startswith(" ") or not text else " " + word
+    got = split_off(text)
+    if not got:
+        return None
+    n = next((i for i, s in enumerate(starts) if s >= got[2]), 0)
+    return (words[n - 1][2] + words[n][1]) / 2 if n else None
+
+
 def no_window(args):
     """Start a background program with no black window, cut off from Claude's own pipes."""
     return subprocess.Popen(args, creationflags=0x08000000 if sys.platform == "win32" else 0,
@@ -2370,6 +2538,8 @@ class Bar:
     It's either a panel (to talk or type), a small strip (what Claude is doing), or hidden."""
     BG, FG, DIM, HOT, KEY = "#262624", "#faf9f5", "#a5a39a", "#d97757", "#010203"
     CARD, LIFT = "#30302e", "#3d3d3a"
+    did, acted, claude_at = (), 0.0, 0.0  # instant commands done since you started talking, when, and Claude's last message
+    trying, unclear = None, ""  # the one being done now, and one that turned out to be for Claude
     COLOURS = [HOT, "#2f7de1", "#1f9d61", "#8f5bd9", "#d6417f", "#b07d00"]  # Claude, then jobs 1 to 5
 
     def __init__(self):
@@ -2408,6 +2578,7 @@ class Bar:
     def _ready_pc(self):
         try:
             self.turn, self.pc = Named("Input"), PC(self.s)
+            threading.Thread(target=self.pc.load_apps, daemon=True).start()
         except Exception as e:
             log(f"bar start: {type(e).__name__}: {e}")
             self.s.ui.put(("status", "Hands couldn't start properly. Details are in hands.log."))
@@ -2536,6 +2707,8 @@ class Bar:
     def dismiss(self):
         """Esc or Hide: put it away and forget anything half-said."""
         self.send_no += 1
+        self.s.stop.set()  # an instant command that's under way
+        self.did, self.acted = (), 0.0
         if self.ears.on:
             self.toggle_mic()
         self.send_now = False
@@ -2865,7 +3038,10 @@ class Bar:
         self.hide_at = time.time() + 90
         spots = rests(self.trail or [self.mouse_at()]) if POINTING.search(text) and points() else []
         self.trail = []
-        self.sending = self.pool.submit(self._send, text, self.before, self.send_no, spots)
+        self.s.stop.clear()
+        did = f"(Already done: {'; '.join(self.did)}.) " if self.did else ""
+        self.did, self.acted, self.unclear = (), 0.0, ""
+        self.sending = self.pool.submit(self._send, text, self.before, self.send_no, did, spots)
 
     @staticmethod
     def mouse_at():
@@ -2894,7 +3070,7 @@ class Bar:
         post(POINT, {"things": found, "picture": picture, "at": time.time()})
         return bool(found)
 
-    def _send(self, text, before, number, spots=()):
+    def _send(self, text, before, number, did="", spots=()):
         problem = "Hands is still starting."
         try:
             if self.pc:
@@ -2912,7 +3088,7 @@ class Bar:
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     pointing = " (pointing)" if self._notice(spots) else ""
                     try:
-                        type_into_claude(pc, ASK + text + pointing, lambda: number == self.send_no)
+                        type_into_claude(pc, ASK + did + text + pointing, lambda: number == self.send_no)
                     finally:
                         pc.mouse(spot.x, spot.y, "none", False, False, None)
                         if was and pc.u.IsWindow(was):
@@ -2929,7 +3105,7 @@ class Bar:
             log(f"send: {type(e).__name__}: {e}")
             problem = "Something went wrong."
         if number == self.send_no:
-            self.s.ui.put(("unsent", (text, problem)))
+            self.s.ui.put(("unsent", (did + text, problem)))
 
     def toggle_mic(self):
         was = self.ears.on
@@ -2943,6 +3119,7 @@ class Bar:
         self.mic.config(text="Listening" if on else "Talk", bg=self.HOT if not on else "#b8553a")
         if on:
             self.send_now, self.hide_at, self.live_sent, self.trail = False, None, 0.0, []
+            self.did, self.acted, self.unclear = (), 0.0, ""
             self.say("Listening. Claude starts on each sentence as you say it." if self.live else
                      "Listening. Stop talking and it sends itself.")
         elif was:
@@ -2969,6 +3146,8 @@ class Bar:
 
     def stop(self):
         self.send_no += 1
+        self.s.stop.set()  # an instant command that's under way
+        self.did, self.acted = (), 0.0
         if self.ears.on:
             self.toggle_mic()
         self.send_now = False
@@ -3031,7 +3210,7 @@ class Bar:
             if kind == "status":
                 self.tell(data)
             elif kind == "sent":
-                self.before = None
+                self.before, self.claude_at = None, time.time()
                 self.tell("Sent. Claude is on it...", 20)
             elif kind == "heard":
                 if STOP_ONLY.match(data):  # acts at once, without waiting for you to finish
@@ -3081,6 +3260,8 @@ class Bar:
         marks = self.marks_in.get()
         if marks:
             self.draw(marks["marks"], marks["seconds"])
+        if self.quicken(settled):
+            return
         if self.live:
             self.send_live()
             return
@@ -3096,11 +3277,75 @@ class Bar:
                 self.send_now = False
             self.send(text)
 
+    def quicken(self, settled):
+        """Do the first thing you said straight away if it's an instant command. True while it's being done."""
+        now = time.time()
+        if self.trying:
+            job, piece, back, number = self.trying
+            if not job.done():
+                return True
+            self.trying = None
+            if number == self.send_no:
+                if job.result():
+                    self.did, self.acted, self.before = (*self.did, clean(piece, 80)), now, None
+                else:
+                    self.pending.insert(0, back)
+                    self.unclear = piece
+                self.listening(" ".join(self.pending))
+        quiet = now - self.s.last_speech if settled and self.s.quiet() else 0
+        if self.pending and self.pc:
+            text = " ".join(self.pending)
+            got = split_off(text)
+            piece, rest = got[:2] if got else (text, "")
+            a = piece != self.unclear and instant(piece, self.pc.apps or {})
+            over = got or quiet > patience(text) or self.send_now and settled and not self.s.speaking.is_set()
+            if a and (a[1] or over) and settings().get("instant", True):
+                self.pending = [rest] if rest else []
+                self.s.stop.clear()
+                self.trying = (self.pool.submit(self._instant, a[0], self.send_no), piece,
+                               text[:len(text) - len(rest)], self.send_no)
+                return True
+        if self.acted and not self.pending and settled and (
+                not self.ears.on or not self.live and quiet > SEND_AFTER):
+            if self.ears.on:
+                self.toggle_mic()
+            self.send_now, self.acted, self.did = False, 0.0, ()
+            self.ears.forget()
+            self.show("strip")
+            self.tell("Done.", 4)
+        return False
+
+    def _instant(self, a, number):
+        """True if it's done. Anything else goes to Claude as usual."""
+        since = time.time() - self.claude_at
+        if number != self.send_no or not self.pc:
+            return False
+        if a["op"] != "media" and (since < 1.5 or since < 900 and claude_busy(self.pc)):
+            return False  # Claude is in the middle of something, so don't change windows on it
+        if not self.turn.take(0.3):
+            return False
+        try:
+            self.s.steps, self.s.apart = 0, bool(self.s.box) and len(screens()) > 1
+            Instant(self.pc, self.s).go(a)
+            return True
+        except Refused as e:
+            log(f"instant, left for Claude: {e}")
+        except Exception as e:
+            log(f"instant: {type(e).__name__}: {e}")
+        finally:
+            try:
+                self.pc.hand_back(final=True)
+            finally:
+                self.s.apart = False
+                self.turn.give()
+        return False
+
     def send_live(self):
         """ "While I talk": send each finished sentence, and leave the mic on for the next."""
         now = time.time()
         quiet = now - self.s.last_speech if self.settled and self.s.quiet() else 0
-        if self.ears.on and self.live_sent and quiet > LIVE_QUIET and now - self.live_sent > LIVE_QUIET:
+        last = max(self.live_sent, self.acted)
+        if self.ears.on and last and quiet > LIVE_QUIET and now - last > LIVE_QUIET:
             self.toggle_mic()  # you've finished, so don't pick up other people talking
             if not self.pending:
                 self.tell("Stopped listening.", 4)
@@ -3110,9 +3355,11 @@ class Bar:
             if done:
                 self.send_now = False
             return
-        text = " ".join(self.pending)
-        if (done or quiet > patience(text) or whole(text)) and self.claude_free():
-            self.pending.clear()
+        text, rest = " ".join(self.pending), ""
+        if not (done or quiet > patience(text) or whole(text)):  # still talking: up to the last "and then"
+            text, rest = said_so_far(text)
+        if text and self.claude_free():
+            self.pending = [rest] if rest else []
             self.live_sent, self.held = now, 0.0
             if done:
                 self.send_now = False
@@ -4155,7 +4402,7 @@ class App(Pane):
         self.ui, self.shown = queue.Queue(), ""
         self.again = Inbox(APP_OPEN)
         self.rows, self.stale, self.sure = {}, False, False
-        self.window(APP_TITLE, 660, 540)
+        self.window(APP_TITLE, 660, 610)
         tk, px = self.tk, self.px
         side = tk.Frame(self.root, bg=Bar.CARD, width=px(150))
         side.pack(side="left", fill="y")
@@ -4341,6 +4588,8 @@ class App(Pane):
                     [("Off", False), ("On", True)], points())
         self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
+        self.choice(p, "Instant commands", "Hands does simple things itself, like “open Spotify”.", "instant",
+                    [("Off", False), ("On", True)], bool(now.get("instant", True)))
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
 
     def choice(self, parent, title, about, key, options, now):
@@ -4578,6 +4827,7 @@ class App(Pane):
             if now:
                 for key, value in (("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
                                    ("pointing", bool(now.get("pointing", True))),
+                                   ("instant", bool(now.get("instant", True))),
                                    ("screen", saved_screen())):
                     self.paint[key](value)
             if self.again.get():  # opened a second time

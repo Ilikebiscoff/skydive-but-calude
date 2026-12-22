@@ -26,6 +26,12 @@ They talk through small files in `%USERPROFILE%\.hands` (`post()` / `Inbox`) and
 through UI Automation and posted messages so the user keeps the mouse and focus. `PC.borrow()` takes
 the real mouse or keyboard for a moment only when nothing else works, then puts everything back.
 
+**Instant commands:** `instant()` turns a phrase into an action only if it's completely clear, and `Bar.quicken()` has
+`Instant` do it, a `Hands` with all the same rules that never asks: if it would have to, Claude gets it. Only the
+first thing said is tried, so nothing happens out of order, and not while Claude is busy (except media keys). Claude
+is told "(Already done: ...)" in your words, never a window's title. `split_off()` finds joining words, and
+`Ears.peek()` listens ahead so they work without a pause.
+
 **Every message starts with `ASK`** ("Use the Hands tools: "), added in `Bar._send()`. Without it, Claude picked
 its own computer control on the owner's PC.
 
