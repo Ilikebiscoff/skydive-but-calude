@@ -25,6 +25,9 @@ They talk through small files in `%USERPROFILE%\.hands` (`post()` / `Inbox`) and
 through UI Automation and posted messages so the user keeps the mouse and focus. `PC.borrow()` takes
 the real mouse or keyboard for a moment only when nothing else works, then puts everything back.
 
+**Every message starts with `ASK`** ("Use the Hands tools: "), added in `Bar._send()`. Without it, Claude picked
+its own computer control on the owner's PC.
+
 **While I talk** (`Bar.live`, off by default): `send_live()` sends each finished sentence (`whole()`)
 with the mic still on. `claude_free()` holds the next one while the Claude app shows its Stop button,
 because a message sent mid-answer may interrupt it. That relies on the button's name (`CLAUDE_BUSY`),

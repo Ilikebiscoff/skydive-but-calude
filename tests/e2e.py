@@ -41,7 +41,7 @@ async def main():
                 while u.GetForegroundWindow()!=bar() and time.time()<e: time.sleep(.05)
                 if u.GetForegroundWindow()!=bar(): print('  pop-up has no focus:',pc.info(u.GetForegroundWindow()))
                 time.sleep(.15); pc.type(text); time.sleep(.1); pc.key([],'enter')
-            bar_type('open spotify and play jazz'); g=await wait(lambda: 'open spotify and play jazz\n' in SENT.read_text(),12); shot('sent.png')
+            bar_type('open spotify and play jazz'); g=await wait(lambda: h.ASK+'open spotify and play jazz\n' in SENT.read_text(),12); shot('sent.png')
             ok('bar sends to Claude',g,repr(SENT.read_text())); await asyncio.sleep(.6); ok('your window gets the focus back',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
             # sending while Claude is working must not mix the text up
             f.write_text(''); await do({'op':'open','name':'notepad'})
@@ -182,7 +182,7 @@ try:  # "While I talk": the real pop-up sends to the stand-in app without waitin
     say=lambda t: b.s.ui.put(('heard',t))
     def watch2():
         now=time.time()-t0
-        for line in SENT.read_text().splitlines(): at.setdefault(line,(round(now,1),b.ears.on,b.mode))
+        for line in SENT.read_text().splitlines(): at.setdefault(line.removeprefix(h.ASK),(round(now,1),b.ears.on,b.mode))
         if len(at)<2 and now<25: b.root.after(50,watch2)
         else: b.root.after(1500,b.root.destroy)
     b.root.after(1500,lambda: say('Open Notepad.')); b.root.after(1900,lambda: say('Type hello.')); b.root.after(2400,lambda: say('And save it.')); b.root.after(50,watch2); b.root.mainloop()

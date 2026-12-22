@@ -40,6 +40,10 @@ It ignores password managers.
 lists what they're all doing. On its own monitor, Claude gets one even when it's doing a single thing. You
 can click straight through them. Right-click the pop-up to turn them off.
 
+**Using Hands, not Claude's own computer control:** Claude has its own way to control a PC, and Hands' Stop
+button, checks and cursors don't apply to it. So each message sent from the pop-up starts with "Use the Hands
+tools:". To be sure, turn off computer use in the Claude app's settings.
+
 **Your own monitor:** with a screen picked, Claude presses buttons and fills in boxes in the
 background. A few apps only respond to the real mouse or keyboard. For those it waits for you to
 pause, borrows them for a moment, then puts everything back.

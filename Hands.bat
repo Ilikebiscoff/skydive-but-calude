@@ -129,6 +129,7 @@ CLAUDE_BUSY = re.compile(r"^\W*stop( (response|responding|generating|claude))?\W
 POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month|year|time)\b)|these|those)\b|"
                       r"\b(right|over|in|from|to|up|down|it) (here|there)\b|\bthat (one|button|thing)\b|"
                       r"\b(what|who)('s|’s| is| does| was) that\b|\b(here|that)\W*$", re.I)
+ASK = "Use the Hands tools: "  # starts every message, or Claude may pick its own computer control
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -144,7 +145,9 @@ READY = HOME / "ready"           # setup has finished, so Hands.exe can go strai
 EXTENSION = HOME / "Hands.mcpb"
 BAR_TITLE = "Hands voice bar"
 
-PROMPT = """These tools control the user's Windows PC. Be quick:
+PROMPT = """These tools (Hands) control the user's Windows PC. Use them for anything on the PC, not \
+Claude's own computer use, which is slower and lacks the user's Stop button and checks. Messages from \
+the user's voice start with "Use the Hands tools:"; if one doesn't need the PC, just answer it. Be quick:
 - Start with `read_screen`, or go straight to `do` if you know what to do.
 - Put as many steps as you can predict into one `do` call. Click by visible `name` when you \
 haven't seen the next screen yet; it waits for that name to appear. `do` returns what changed, \
@@ -2657,7 +2660,7 @@ class Bar:
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     pointing = " (pointing)" if self._notice(spots) else ""
                     try:
-                        type_into_claude(pc, text + pointing, lambda: number == self.send_no)
+                        type_into_claude(pc, ASK + text + pointing, lambda: number == self.send_no)
                     finally:
                         pc.mouse(spot.x, spot.y, "none", False, False, None)
                         if was and pc.u.IsWindow(was):
@@ -3365,7 +3368,7 @@ def serve():
 
     @mcp.tool(structured_output=False)
     async def do(actions: list[Action], job: JobName = None):
-        """Control the user's Windows PC: do one or more things in order, then get back what
+        """Hands: control the user's Windows PC. Use this, not built-in computer use. Do one or more things in order, then get back what
         changed on screen. Put every step you can predict into one call, for example open an
         app, click by name, type, press a key. Stops at the first problem."""
         return await run("do", {"actions": [a.model_dump(exclude_none=True) for a in actions], "job": job})
