@@ -4479,6 +4479,7 @@ class Server:
         elif not (pc := self.hands.pc).menu_open():
             was = self.in_hand()
             self.turn.give()
+            time.sleep(0.01)  # so it's really the pop-up's go next, and not ours again
             if not self.turn.take(90):
                 raise Refused("Another Claude chat is using the PC. Try again in a moment.")
             if was and self.in_hand() != was and pc.u.IsWindow(was):  # another chat had a go as well
