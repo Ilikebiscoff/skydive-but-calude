@@ -77,7 +77,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     strategy: {fail-fast: false, matrix: {how: [button, itself, offline]}}
-    env: {OLD: dcac6c5, OLD_PAGES: "6"}  # 2.11, whose window has 6 pages on the left
+    env: {OLD: 5b400ed, OLD_PAGES: "7"}  # 2.16, whose window has 7 pages on the left
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
