@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src')); import han
 import numpy as np
 from PIL import Image
 T=Path(tempfile.mkdtemp()); h.HOME=T
-for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m').items(): setattr(h,n,T/f)
+for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu').items(): setattr(h,n,T/f)
 I=h.Item
 class Fake:
     def __init__(s): s.win=h.Window(1,'spotify.exe','Spotify','X'); s.items=[I('Button','Search',rect=(0,0,10,10)),I('Button','Delete playlist',rect=(20,0,30,10)),I('Text','Hello',rect=(0,50,9,60))]; s.ev=[]; s.foc=None; s.ans=False; s.under=None; s.asked=[]
@@ -171,4 +171,9 @@ for i in range(8): sv.call('do',{'job':f'j{i}','actions':[op('x')]})
 assert len(sv.jobs)==h.MAX_JOBS and sv.turn.n==0
 sv,d=desk(); sv.call('do',{'job':'a','actions':[op('x')]}); outs=[]; ths=[threading.Thread(target=lambda: outs.append(sv.call('do',{'job':'a','actions':[w(2)]})[0])) for _ in range(2)]
 [x.start() for x in ths]; time.sleep(.4); sv.halt('t'); [x.join(3) for x in ths]; assert len(outs)==2 and all('topped' in o for o in outs),outs   # two calls for one job, then stop: no lock-up
+# each job's cursor
+box=h.Inbox(h.CURSORS); sv,d=desk(); sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),go]},{'job':'b','actions':[op('y'),{'op':'type','text':'my secret'}]}]}); cur=box.get()
+assert (cur['a']['x'],cur['a']['y'])==(11,1) and cur['a']['text']=='Done: clicked Go' and not cur['a']['busy'] and {c['slot'] for c in cur.values()}=={1,2} and 'secret' not in json.dumps(cur),cur
+sv.halt('t'); assert box.get()=={}; sv.call('do',{'job':'a','actions':[go]}); assert not sv.s.cursors
+D=h.Hands.doing; assert D({'op':'url','url':'https://www.bbc.co.uk/weather?x=1'})=='Opening bbc.co.uk' and D({'op':'type','text':'pw'})=='Typing' and D({'op':'wait','name':'Play'})=='Waiting for Play'
 print('jobs ok')

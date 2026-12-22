@@ -75,7 +75,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.6"
+VERSION = "2.7"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -131,6 +131,7 @@ LOG = HOME / "hands.log"
 CONTROL = HOME / "control.json"  # bar -> server: stop, go, quit
 STATUS = HOME / "status.json"    # server -> bar: what Claude is doing
 MARKS = HOME / "marks.json"      # server -> bar: things to draw on screen
+CURSORS = HOME / "cursors.json"  # server -> bar: where each job is, and what it's doing
 OPEN = HOME / "open.json"        # the Start menu shortcut -> bar: open the pop-up
 SETUP_LOG = HOME / "setup.log"
 READY = HOME / "ready"           # setup has finished, so Hands.exe can go straight to the pop-up
@@ -285,6 +286,7 @@ class Shared:
         self.steps = 0
         self.box = None          # the one screen Claude may use, or None for all
         self.apart = False       # True when the person has another monitor to themselves
+        self.cursors = {}        # name -> where that job is on screen, and what it's doing
         self.ui = queue.Queue()  # (kind, data) messages for the window
 
     def quiet(self):
@@ -432,6 +434,7 @@ class Hands:
             raise Refused("Controlling Windows Settings is blocked.")
 
     def confirm(self, question):
+        self.tell("Asking you first")
         ok = self.pc.ask(question)
         log(f"ASKED {question!r} -> {'yes' if ok else 'no'}")
         self.s.last_user = 0
@@ -456,6 +459,35 @@ class Hands:
         if win.exe != "explorer.exe" or not name.strip():
             return False
         return bool(PROGRAM.search(name.strip()) or PROGRAM.search(self.pc.real_name(win.hwnd, name)))
+
+    # ----- showing what each job is doing -----
+    def tell(self, text, spot=None, busy=True):
+        """Move this job's cursor, and say what it's up to. Claude gets one too when it works on its
+        own screen, because the real mouse stays with you."""
+        if not (self.job or self.s.apart) or self.s.stop.is_set() or self.stopped:
+            return
+        name = self.job.name if self.job else "Claude"
+        c = dict(self.s.cursors.get(name) or {"slot": self.job.slot if self.job else 0, "n": 0})
+        if not spot and "x" not in c:  # nowhere yet: the middle of its window
+            try:
+                l, t, r, b = self.pc.rect(self.pc.target().hwnd)
+                spot = (l + r) // 2, (t + b) // 2
+            except Exception:
+                pass
+        if spot:
+            c["x"], c["y"] = map(int, spot)
+        c.update(text=clean(text, 40), busy=busy, n=c["n"] + 1)
+        self.s.cursors[name] = c
+        post(CURSORS, self.s.cursors.copy())
+
+    @staticmethod
+    def doing(a):
+        """An action in plain words. Never the text being typed: it could be private."""
+        op, name = a.get("op"), a.get("name")
+        return {"open": f"Opening {name}", "click": f"Clicking {name}" if name else "Clicking",
+                "url": "Opening " + re.sub(r"^https?://(www\.)?|[/?#].*$", "", a.get("url") or ""),
+                "type": "Typing", "key": f"Pressing {a.get('keys')}", "scroll": "Scrolling",
+                "wait": f"Waiting for {name}" if name else "Waiting"}.get(op, "Working")
 
     # ----- actions -----
     def act(self, a):
@@ -521,6 +553,7 @@ class Hands:
                 it, (x, y) = self.locate(a)
                 win = self.pc.front()
         self.check_stop()
+        self.tell(f"Clicking {names[0]}" if names else "Clicking", (x, y))
         self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
                       bool(a.get("real")), self.check_stop)
         return f"clicked {names[0] if names else 'that spot'}"
@@ -541,6 +574,9 @@ class Hands:
             raise Refused("Running commands is blocked. Use open for apps.")
         if "\n" in text and f and f.kind not in TYPING:
             raise Refused("No text box is selected. Click one first.")
+        if f:
+            l, t, r, b = f.rect
+            self.tell("Typing", (l + min(24, (r - l) // 2), t + min(16, (b - t) // 2)))
         self.pc.write(text, bool(a.get("clear")), win.hwnd, bool(a.get("real")), self.check_stop)
         if a.get("enter"):
             self.op_key({"keys": "enter", "real": a.get("real")})
@@ -623,6 +659,7 @@ class Hands:
         done, problem = [], ""
         for a in args.get("actions") or []:
             try:
+                self.tell(self.doing(a))
                 waited = yield from self.patient(a)
                 had = self.pc.all() if self.job else None
                 done.append(waited or self.act(a))
@@ -640,6 +677,7 @@ class Hands:
             # they only swap while one is waiting, so a click and the typing after it stay together.
             if self.job and self.s.apart and not self.pc.menu_open():
                 yield False
+        self.tell("Hit a problem" if problem else f"Done: {done[-1]}" if done else "Done", busy=False)
         if self.s.stop.is_set() or self.stopped:
             self.pc.hand_back(final=True)
             return [f"Stopped by the user. Done before that: {'; '.join(done) or 'nothing'}."]
@@ -725,7 +763,8 @@ def finish(pieces):
 class Job:
     """One of several things Claude is doing at once: its windows, and where it's typing."""
 
-    def __init__(self, name):
+    def __init__(self, name, slot=1):
+        self.slot = slot  # which colour its cursor is
         self.name, self.windows = name, []  # the newest is the one in use
         self.last = None  # the process its latest window belongs to
         self.had = set()  # what was open when it got that window, so it never takes over one of yours
@@ -2016,12 +2055,15 @@ class Bar:
     It's either a panel (to talk or type), a small strip (what Claude is doing), or hidden."""
     BG, FG, DIM, HOT, KEY = "#262624", "#faf9f5", "#a5a39a", "#d97757", "#010203"
     CARD, LIFT = "#30302e", "#3d3d3a"
+    COLOURS = [HOT, "#2f7de1", "#1f9d61", "#8f5bd9", "#d6417f", "#b07d00"]  # Claude, then jobs 1 to 5
 
     def __init__(self):
         import tkinter as tk
         self.tk, self.s = tk, Shared()
         self.pending, self.send_now, self.over = [], False, None
         self.status_in, self.marks_in, self.open_in = Inbox(STATUS), Inbox(MARKS), Inbox(OPEN)
+        self.cursors_in, self.crowd = Inbox(CURSORS), {}  # name -> its cursor
+        self.show_cursors = settings().get("cursors", True)
         self.mode, self.hide_at, self.before = "", None, None
         self.sending = None
         self.live = bool(settings().get("live"))  # send each sentence while you're still talking
@@ -2104,7 +2146,10 @@ class Bar:
         self.news = tk.Label(t, bg=self.BG, fg=self.FG, anchor="w", font=("Segoe UI", 10))
         self.news.pack(side="left", fill="both", expand=True)
 
+        self.crew = tk.Frame(r, bg=self.BG)  # under the strip: a line for each job
+
         self.menu = tk.Menu(r, tearoff=0)
+        self.menu.add_command(label="Show or hide Claude's cursors", command=self.switch_cursors)
         self.menu.add_command(label="Hide", command=self.dismiss)
         self.menu.add_command(label="Quit Hands", command=self.quit)
         self.grab = (0, 0)
@@ -2152,6 +2197,9 @@ class Bar:
             (self.strip if mode == "panel" else self.panel).pack_forget()
             (self.panel if mode == "panel" else self.strip).pack(fill="both", expand=True)
             self.mode = mode
+            self.crew.pack_forget()
+            if mode == "strip" and self.lines():
+                self.crew.pack(side="bottom", fill="x", before=self.strip, pady=(0, int(8 * self.z)))
             self.place()
         self.hide_at = None
         self.reveal(True)
@@ -2210,6 +2258,7 @@ class Bar:
         mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
         l, t, r, b = mine[0]
         w, h = self.sizes[self.mode or "panel"]
+        h += self.extra() if self.mode == "strip" else 0
         up = 70 if self.mode == "strip" else (b - t) // 6
         self.root.geometry(f"{w}x{h}+{l + (r - l - w) // 2}+{b - h - up}")
         self.root.update_idletasks()  # move it now, or showing it forgets where it was going
@@ -2281,6 +2330,132 @@ class Bar:
         if self.over:
             self.over.destroy()
             self.over = None
+
+    # ----- a cursor for each job -----
+    def switch_cursors(self):
+        self.show_cursors = not self.show_cursors
+        save_settings(cursors=self.show_cursors)
+        for name, c in self.crowd.items():
+            self.point(name, c)
+
+    def lines(self):
+        return [n for n in self.crowd if n != "Claude"]
+
+    def extra(self):
+        n = len(self.lines())
+        return int((n * 24 + 8) * self.z) if n else 0
+
+    def herd(self, news):
+        """The latest on every job. Move its cursor and update its line in the strip."""
+        now, was = time.time(), self.lines()
+        for name in [n for n in self.crowd if n not in news]:
+            self.shoo(name)
+        for name, d in news.items():
+            c = self.crowd.setdefault(name, {"win": None, "at": None, "data": {}})
+            if c["data"].get("n") != d["n"]:
+                c["data"], c["seen"] = d, now
+                self.point(name, c)
+        self.list_jobs(was)
+
+    def tidy(self):
+        """Put away cursors that have finished, or gone quiet for so long that something's wrong."""
+        now, was = time.time(), self.lines()
+        for name, c in list(self.crowd.items()):
+            if now - c["seen"] > (75 if c["data"]["busy"] else 15):
+                self.shoo(name)
+        if was != self.lines():
+            self.list_jobs(was)
+
+    def shoo(self, name):
+        c = self.crowd.pop(name)
+        if c["win"]:
+            c["win"].destroy()
+
+    def list_jobs(self, was):
+        for w in self.crew.winfo_children():
+            w.destroy()
+        for name in self.lines():
+            d = self.crowd[name]["data"]
+            row = self.tk.Frame(self.crew, bg=self.BG, height=int(24 * self.z))
+            row.pack(fill="x", padx=int(14 * self.z))
+            row.pack_propagate(False)
+            self.tk.Label(row, text="●", fg=self.colour(d), bg=self.BG, font=("Segoe UI", 9)).pack(side="left")
+            self.tk.Label(row, text=f"{name}:  {d['text']}", fg=self.FG, bg=self.BG, anchor="w",
+                          font=("Segoe UI", 9)).pack(side="left", padx=int(6 * self.z))
+        if self.lines() and not self.mode:
+            self.show("strip")
+        elif self.mode == "strip" and len(was) != len(self.lines()):  # grow or shrink where it is
+            self.crew.pack_forget()
+            if self.lines():
+                self.crew.pack(side="bottom", fill="x", before=self.strip, pady=(0, int(8 * self.z)))
+            r, (w, h) = self.root, self.sizes["strip"]
+            foot = r.winfo_y() + r.winfo_height()
+            r.geometry(f"{w}x{h + self.extra()}+{r.winfo_x()}+{foot - h - self.extra()}")
+        if self.lines() and self.mode == "strip":
+            self.hide_at = max(self.hide_at or 0, time.time() + 9)
+
+    def colour(self, d):
+        return self.COLOURS[d["slot"] % len(self.COLOURS)]
+
+    def point(self, name, c):
+        """Draw one cursor: an arrow with a label. You can click straight through it."""
+        d, z, tk = c["data"], self.z, self.tk
+        if not self.show_cursors or "x" not in d:
+            if c["win"]:
+                c["win"].destroy()
+                c["win"] = c["at"] = None
+            return
+        if not c["win"]:
+            w = c["win"] = tk.Toplevel(self.root)
+            w.withdraw()
+            w.title(f"Hands cursor: {name}")
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+            w.configure(bg=self.KEY)
+            if sys.platform == "win32":
+                w.attributes("-transparentcolor", self.KEY)
+            c["canvas"] = tk.Canvas(w, bg=self.KEY, highlightthickness=0)
+            c["canvas"].pack(fill="both", expand=True)
+            w.geometry("1x1+-9000+-9000")
+            w.update_idletasks()
+            self.native(w, ghost=True)
+            w.deiconify()
+        k, colour = c["canvas"], self.colour(d)
+        k.delete("all")
+        i = k.create_text(0, 0, anchor="nw", fill="white", font=("Segoe UI", 9, "bold"),
+                          text=f"{name}: {d['text']}")
+        l, t, r, b = k.bbox(i)
+        wide, tall = r - l + int(14 * z), b - t + int(6 * z)
+        box = next((s for s in screens() if inside(s, d["x"], d["y"])), None) or screens()[0]
+        left = d["x"] + 14 * z + wide > box[2]   # no room on the right, so the label goes on the left
+        up = d["y"] + 24 * z + tall > box[3]     # or below, so it goes above
+        tipx, tipy = (wide if left else 2), (tall if up else 2)
+        lx, ly = (0 if left else int(14 * z)), (0 if up else int(24 * z))
+        k.create_rectangle(lx, ly, lx + wide - 1, ly + tall - 1, fill=colour, outline="white")
+        k.move(i, lx + int(7 * z), ly + int(3 * z))
+        k.tag_raise(i)
+        arrow = ((0, 0), (0, 20), (5, 15), (9, 23), (13, 21), (9, 13), (16, 13))
+        k.create_polygon([v for px, py in arrow for v in (tipx + px * z, tipy + py * z)],
+                         fill=colour, outline="white", width=max(1, int(1.5 * z)))
+        c["size"] = int(max(lx + wide, tipx + 18 * z)), int(max(ly + tall, tipy + 25 * z))
+        c["to"], c["tip"] = (d["x"], d["y"]), (tipx, tipy)
+        c["at"] = c["at"] or c["to"]
+        if not c.get("moving"):
+            self.glide(c)
+
+    def glide(self, c):
+        """Slide to where the job is now, so your eye can follow it."""
+        if not c["win"] or not c["win"].winfo_exists():
+            c["moving"] = False
+            return
+        (x, y), (tx, ty) = c["at"], c["to"]
+        near = abs(tx - x) + abs(ty - y) < 3
+        c["at"] = (tx, ty) if near else (x + (tx - x) * 0.35, y + (ty - y) * 0.35)
+        w, h = c["size"]
+        c["win"].geometry(f"{w}x{h}+{int(c['at'][0] - c['tip'][0])}+{int(c['at'][1] - c['tip'][1])}")
+        c["moving"] = not near
+        if not near:
+            self.root.after(16, lambda: self.glide(c))
 
     # ----- choosing a screen -----
     def next_screen(self):
@@ -2423,6 +2598,7 @@ class Bar:
         self.ears.forget()
         self.pending.clear()
         self.wipe()
+        self.herd({})
         self.entry.delete(0, "end")
         if self.mode:
             self.tell("Stopped.", 3)
@@ -2512,6 +2688,10 @@ class Bar:
             self.summon(talk=False)
         if self.hide_at and not self.ears.on and time.time() > self.hide_at:
             self.hide()
+        news = self.cursors_in.get()
+        if news is not None:
+            self.herd(news)
+        self.tidy()
         marks = self.marks_in.get()
         if marks:
             self.draw(marks["marks"], marks["seconds"])
@@ -2726,6 +2906,8 @@ class Server:
         self.stopped_at, self.told = time.time(), False
         for hands in list(self.jobs.values()):  # each one gets told, even if it's thinking just now
             hands.stopped = True
+        self.s.cursors.clear()
+        post(CURSORS, {})
         log(f"stopped: {why}")
 
     def _poll(self):
@@ -2848,7 +3030,7 @@ class Server:
             if hands.stopped:
                 with self.jobs_lock:
                     if self.jobs.get(job) is hands:
-                        del self.jobs[job]
+                        self.put_away(job)
             hands.running.release()
 
     def pick_job(self, job):
@@ -2859,10 +3041,17 @@ class Server:
                     idle = [j for j in self.jobs if not self.jobs[j].running.locked()]
                     if not idle:
                         return None
-                    del self.jobs[min(idle, key=lambda j: self.jobs[j].used)]
-                self.jobs[job] = Hands(self.hands.pc, self.s)
-                self.jobs[job].job = Job(job)
+                    self.put_away(min(idle, key=lambda j: self.jobs[j].used))
+                used = {j.job.slot for j in self.jobs.values()}
+                hands = Hands(self.hands.pc, self.s)
+                hands.job = Job(job, min(set(range(1, MAX_JOBS + 1)) - used))
+                self.jobs[job] = hands
             return self.jobs[job]
+
+    def put_away(self, job):
+        del self.jobs[job]
+        if self.s.cursors.pop(job, None):
+            post(CURSORS, self.s.cursors.copy())
 
     def _piece(self, hands, pieces, started):
         """Part of a job, up to where another can have a go: (finished?, result)."""

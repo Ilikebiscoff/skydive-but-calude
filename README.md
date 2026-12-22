@@ -32,6 +32,10 @@ and look up the weather". Each job gets its own window, up to five at a time, an
 waiting for a page to load doesn't hold up the rest. Stop stops them all. It works best with Claude on its
 own monitor, because with a shared mouse you'll see the windows swap.
 
+**Cursors:** each job has its own coloured cursor with a label, like "music: Clicking Play", and the pop-up
+lists what they're all doing. On its own monitor, Claude gets one even when it's doing a single thing. You
+can click straight through them. Right-click the pop-up to turn them off.
+
 **Your own monitor:** with a screen picked, Claude presses buttons and fills in boxes in the
 background. A few apps only respond to the real mouse or keyboard. For those it waits for you to
 pause, borrows them for a moment, then puts everything back.

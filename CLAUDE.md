@@ -37,6 +37,10 @@ only waiting overlaps, never typing. `PC.taken` keeps jobs out of each other's w
 job gets `stopped`, so one that was only thinking still hears about it. Jobs exist because the Claude app's
 own sub-agents reportedly can't reach desktop extensions. If they can, each just uses its own job name.
 
+**Cursors:** `Hands.tell()` posts where each job is and what it's doing to `cursors.json`, and `Bar.herd()`
+draws them. They're only pictures: click-through, never focused, kept out of screenshots. Never put typed
+text in one.
+
 ## Changing something
 
 1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.
