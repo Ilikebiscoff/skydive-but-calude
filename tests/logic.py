@@ -33,6 +33,8 @@ class Fake:
     def still(s,x,box): return True
     def over(s,x): return []
     def may_show(s,x): return True
+    def close_up(s,x,*a): return s.close
+    close=[]
     def words(s,x,fresh=True,check=None): s.reads=getattr(s,'reads',0)+1; return list(s.reader)
     def peek(s,x): return s.peeked
     peeked=None
@@ -395,7 +397,7 @@ H,p,sh=game('Create New World','World Name','Create New World','Cancel'); do(H,{
 # misread letters: near enough, but never something else
 for a,b in (('singleplayer','5ingleplayer'),('singleplayer','singlepiayer'),('singleplayer','single player'),('singleplayer','sinqleplaver'),('create new world','create new worid'),('delete world','de1ete world'),('multiplayer','multiplaver'),('singleplayer','singleplaye'),('return to game','retum to game'),('create new world','create neu l40rld'),('delete','clel.ete')): assert h.misread(a,b) and h.misread(b,a),(a,b)
 for a,b in (('select world','delete world'),('play','pay'),('world 1','world 2'),('world 1','world 5'),('worlds','world 2'),('option a','option b'),('save game','safe game'),('enable mods now','disable mods now'),('increase volume','decrease volume'),('create','re-create'),('install','instal1ed'),('singleplayer','multiplayer'),('turn right','turn light'),('import world','export world'),('mute','unmute'),('!','?'),('edit','exit'),('load world','lead world'),('kick tim smith','kick tom smith'),('new','now')): assert not h.misread(a,b) and not h.misread(b,a),(a,b)
-for w in ('Delete','De1ete','DeIete World','Oelete world','BUY N0W','8uy now','lnstall','Unlnstall','Dele te','A11ow','Purchase','P1ace order','Place 0rder','check0ut','Pay','Buy!','Clel.ete','Clelete World','fillow Commands: OFF'): assert h.sounds_risky(w),w
+for w in ('Delete','De1ete','DeIete World','Oelete world','BUY N0W','8uy now','lnstall','Unlnstall','Dele te','A11ow','Purchase','P1ace order','Place 0rder','check0ut','Pay','Buy!','Clel.ete','Clelete World','fillow Commands: OFF','Oel.et.e','O e l. ete'): assert h.sounds_risky(w),w
 for w in ("Don't allow",'Play','Installed','Installations','Display','Payment','Singleplayer','Multiplayer','Create New World','Create Backup','Boy','Quit Game','Options...','Select World',''): assert not h.sounds_risky(w),w
 H,p,sh=game('Select World','Delete World','Cancel')
 for n in ('Create World','Selection','lete World','Sel'): p.ev.clear(); out=do(H,{'op':'click','name':n}); assert 'Nothing called' in out and not p.ev,(n,p.ev)
@@ -497,6 +499,13 @@ def blocked(ev):
     if ev==[4] and went.count([4])<3: raise h.Refused('blocked')
     if ev==[2]: assert not P.clicking.acquire(timeout=0)
 P.send=blocked; P.click(word,4,4,'left',False,5,False,None,h.HOLD); assert went[-4:]==[[2],[4],[4],[4]] and P.clicking.acquire(timeout=0),went; P.clicking.release(); P.send=ok_
+# nothing Hands clicks or types can answer a question, whoever asked it
+P.u=User(); P.w=wintypes; box_=[7]; P.u.FindWindowExW=lambda a,prev,c,t_: None if prev else box_[0]; P.u.IsWindowVisible=lambda x: 1; P.u.GetForegroundWindow=lambda: 7; P.rect=lambda x: (0,0,50,50); P.pid=lambda x: 99; P.me=1; P.kev=lambda *a,**k: a; P.u.sent=[]
+for f in (lambda: P.mouse(20,20,'left',False,False,None),lambda: P.type('y'),lambda: P.key([],'y'),lambda: P.key([],'enter')):
+    try: f(); raise SystemExit('it answered')
+    except h.Refused: assert not P.u.sent,P.u.sent
+P.mouse(80,80,'left',False,False,None); assert P.u.sent and P.question() and not P.question(mine=True); P.take_back(); P.u.GetForegroundWindow=lambda: 5; P.type('y'); assert not any(m[0]==0x111 for m in P.u.sent)   # beside it is fine, and another chat's isn't ours to close
+P.me=99; P.take_back(); assert P.u.sent[-1][0]==0x111; box_[0]=None; P.u.GetForegroundWindow=lambda: 7; P.type('y')
 # and Windows isn't asked again and again what's in a game
 P.warmed=h.collections.Counter(); P.flat={}; P.grumbled=set(); P.pid=lambda x: 1; P.all=lambda: [5]; P.rect=lambda x: (0,0,9,9); asks=[]
 def fails(roots): asks.append(1); P.failed=True; return []
@@ -558,6 +567,11 @@ sv.s.stop.clear(); assert 'stopped this job' in sv.call('do',{'job':'b','actions
 assert 'b' not in sv.jobs and 'opened' in sv.call('do',{'job':'b','actions':[op('y')]})[0]
 sv.call('do',{'job':'d','actions':[op('q')]}); threading.Timer(.3,sv.cancel,('do',{'job':'b'})).start(); out=sv.call('do_together',{'jobs':[{'job':'b','actions':[w(3)]},{'job':'d','actions':[w(1),go]}]}); assert 'Stopped' in out[0] and 'clicked Go' in out[1] and not sv.s.stop.is_set(),out   # cancelling one leaves the other
 # a slow app doesn't hold the others up, and Claude hears from the quick ones first
+# a word that was missed, beside one that wasn't: close up, it says something else, and reading it a bit differently after the question is fine
+H,p,sh=game('Heading','Edit'); at_=lambda: (H.run('look',{}),{'op':'click','x':(260-H.shot[0])/H.shot[2],'y':(88-H.shot[1])/H.shot[2]})[1]; assert 'clicked that spot' in do(H,at_()) and not p.asked and p.ev
+W=lambda n: I('Words',n,rect=(240,80,280,96)); p.ev.clear(); p.close=[[],[W('Oel.et.e')],[W('Clel.ete')]]; assert 'declined' in do(H,at_()) and not p.ev and 'Edit' not in p.asked[0],(p.asked,p.ev)
+def yes(q): p.asked.append(q); p.close=[[W('Delete')],[W('Clel.ete')]]; return True
+p.ask=yes; assert 'clicked' in do(H,at_()) and p.ev; p.close=[[W('Save')]]; p.ev.clear(); assert 'clicked that spot' in do(H,at_()) and p.ev and len(p.asked)==2
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
     d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]
@@ -566,6 +580,8 @@ for ans in (True,False):
     sv,d=desk(); asks(d,1.5,ans); t=time.time(); threading.Timer(.8,lambda: d.took.append(list(d.ev))).start(); out=sv.call('do_together',both())
     mid=d.took[1]; assert ('b','open','y') in mid and not any(e[1]=='click' for e in mid),mid          # the other job got on, but clicked nothing meanwhile
     assert ('clicked Pay now' in out[0])==ans and ('declined' in out[0])!=ans and 'clicked Go' in out[1] and len([x for x in d.took if isinstance(x,tuple)])==1 and not sv.s.asking,out
+sv,d=desk(); asks(d,.6,True); out=sv.call('do_together',{'jobs':[{'job':'a','actions':[op('x'),pay]},{'job':'b','actions':[op('y'),pay]}]}); assert all('clicked Pay now' in o for o in out) and len(d.took)==2 and max(map(len,[d.up,[1]]))==1,out     # a second question waits for the first
+sv,d=desk(); d.question=lambda mine=False: not mine and time.time()<free; free=time.time()+1; t=time.time(); out=sv.call('do',{'job':'a','actions':[op('x'),go]}); assert 'clicked Go' in out[0] and .8<time.time()-t<3,out   # another chat's question: wait for it
 sv,d=desk(); asks(d,30,True); threading.Timer(.6,sv.halt,('t',)).start(); t=time.time(); out=sv.call('do_together',both()); assert time.time()-t<3 and all('Stopped' in o for o in out) and not any(e[1]=='click' for e in d.ev) and not sv.s.asking,(time.time()-t,out)
 sv,d=desk(); d.slow={'mc':1.2}; h.KEEP_UP=.3; t=time.time(); out=sv.call('do_together',{'jobs':[{'job':'game','actions':[op('mc'),go]},{'job':'b','actions':[op('y'),go]}]}); assert time.time()-t<1 and 'still going' in out[0] and 'clicked Go' in out[1],(time.time()-t,out)
 out=sv.call('do',{'job':'game','actions':[w(.1)]}); assert 'Before this: Done: opened mc; clicked Go' in out[0] and 'Now: Done: waited' in out[0] and not sv.left,out

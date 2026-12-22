@@ -536,15 +536,23 @@ class Hands:
         why = f" {self.blind}: use x and y from a picture of it, not names." if self.drawn and self.blind else ""
         return Refused(f'Nothing called "{name}" appeared.{why}')
 
-    def nearby(self, x, y):
+    def nearby(self, x, y, items=None):
         """The words at a place in a picture, or just beside it: a button is bigger than what it says on it."""
         best = None
-        for i in self.items.values():
+        for i in self.items.values() if items is None else items:
             l, t, r, b = i.rect
             tall, dx, dy = b - t, max(l - x, 0, x - r), max(t - y, 0, y - b)
             if i.kind == "Words" and dx <= 8 * tall and dy <= tall and (not best or dx + dy < best[0]):
                 best = dx + dy, i
         return best and best[1]
+
+    def readings(self, x, y, win):
+        """What it says at a place in a picture, read again close up in several ways, because small words are easily
+        missed and the ones beside them aren't what's being clicked. The nearest is first."""
+        seen = [self.nearby(x, y), *(self.nearby(x, y, found) for found in self.pc.close_up(win.hwnd, x, y, self.check_stop))]
+        away = lambda i: max(i.rect[0] - x, 0, x - i.rect[2])  # noqa: E731
+        seen = sorted((i for i in seen if i), key=away)
+        return [i for i in seen if away(i) <= away(seen[0]) + i.rect[3] - i.rect[1]]
 
     def glance(self):
         """A picture to go with the result when the window is only a picture, so Claude needn't ask for one.
@@ -942,24 +950,31 @@ class Hands:
         self.pc.dodge(x, y)       # move our own bar if it's in the way
         under = self.pc.at(x, y)  # what's really there, in case something covers it
         self.guard(under.exe if under and under.exe else win.exe, win.title)
-        says = it if it and it.kind == "Words" else None
+        says, reads = it if it and it.kind == "Words" else None, []
         if it is None and self.unsure(win):
             self.dirty = True
             self.scan()  # a place in a picture: what does it say there now?
-            says = self.nearby(x, y) if self.drawn else None
+            reads = self.readings(x, y, win) if self.drawn else []
+            says = next(iter(reads), None)
         drawn = self.drawn and self.hwnd == win.hwnd
         there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
         # What a picture says is only for the question. The log and the reply go by what Claude called it.
         called = (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
-        why = any(self.risky(i.name, win, i.kind) for i in there)
+        why = [i.name for i in [*there, *reads] if self.risky(i.name, win, i.kind)]
+        names = list(dict.fromkeys(why + names)) if reads else names
         if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
             why = why or self.risky(a["name"], win, "Words")
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
+
+        def alike():
+            """Does it still say that there? (It was read in several ways, so any one the same will do.)"""
+            now = self.readings(x, y, win) if reads else [i for i in [self.nearby(x, y)] if i]
+            return {fold(i.name) for i in now} & {fold(i.name) for i in reads or [says]}
         if why:
             self.confirm(f'Let Claude click "{clean(" / ".join(names))}" in {win.title[:60]}?',
-                         says and f"to click {called}")
+                         says and f"to click {called}", [i.name for i in reads])
             if not self.s.apart:
                 self.pc.focus(win.hwnd)
             self.dirty = True
@@ -968,15 +983,13 @@ class Hands:
                 win = self.pc.front()
             if says:  # and in a picture, make sure it's still what the user said yes to
                 self.scan()
-                now = self.nearby(x, y)
-                if not now or fold(now.name) != fold(says.name):
+                if not alike():
                     raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
         if says and not self.pc.still(win.hwnd, says.rect):  # it has changed since it was read
             self.dirty = True
             self.scan()
-            now = self.nearby(x, y)
-            if not now or fold(now.name) != fold(says.name):  # so start again, with all the rules
+            if not alike():  # so start again, with all the rules
                 if not tries:
                     raise Refused("The picture keeps changing. Look at it again.")
                 return self.op_click(a, tries - 1)
@@ -1386,7 +1399,7 @@ def sounds_risky(name):
                 fold(w).endswith(r) and fold(w) != r for r in LONG_RISKY):
             return True
     words = [x.lower() for w in whole for x in re.split(r"(?<=[a-z])(?=[A-Z])", w) if x]
-    for w in words + ["".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)]:
+    for w in words + ["".join(words[i:i + n]) for n in (2, 3, 4) for i in range(len(words) - n + 1)]:
         if (w not in words or w not in RISKY_WORDS) and any(fold(w) == fold(r) or len(r) > 5 and len(fold(w)) == len(fold(r))
                                         and one_off(fold(w), fold(r)) for r in RISKY_WORDS):
             return True  # (spelled right, it was RISKY that let it through, like "don't allow")
@@ -2210,6 +2223,29 @@ class PC:
         self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
         self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start))
         return list(found)
+
+    def close_up(self, hwnd, x, y, check=lambda: None):
+        """Read the part of a picture around one place, in several ways: a list of what each one made of it."""
+        from PIL import Image, ImageDraw, ImageOps
+        l, t, r, b = overlap((x - 150, y - 32, x + 150, y + 32), self.client(hwnd)) or (0, 0, 0, 0)
+        if not self.reader or time.time() < self.rest or r - l < 40 or b - t < 20:
+            return []
+        img, out = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}), []
+        for p in self.over(hwnd):
+            ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
+        grey = img.convert("L")
+        dark = ImageOps.autocontrast(ImageOps.invert(grey), cutoff=1)
+        bright, strong = (ImageOps.invert(grey.point(f)) for f in (
+            lambda v: max(0, v - 120) * 2, lambda v: max(0, min(255, (v - 90) * 4))))
+        try:
+            for pic, k in ((img, 1), (img, 2), (dark, 2), (bright, 1), (bright, 4), (strong, 4)):
+                big = pic.resize((pic.width * k, pic.height * k), Image.BICUBIC)
+                out.append(lines_of(self.recognise(big, check), k, l, t))
+        except Refused:  # they pressed Stop
+            raise
+        except Exception as e:
+            log(f"reading close up: {type(e).__name__}: {str(e)[:120]}")
+        return out
 
     def again(self, it):
         """The same thing as it is right now, if it hasn't changed and nothing covers it."""
