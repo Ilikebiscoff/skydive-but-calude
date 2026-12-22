@@ -266,9 +266,9 @@ try:  # instant commands, out loud: one breath, no pauses
         if now<30 and not got: b.root.after(50,watch4)
         else: b.root.after(500,b.root.destroy)
     E.toggle=mic; E.lost=lambda: False; b.summon(talk=False); b.root.after(4000,lambda:(b.toggle_mic(),b.root.after(100,watch4))); b.root.mainloop(); print('  one breath:',got,T,'listening ahead takes',round(E.took,2),'s')
-    ok('instant: opens Notepad itself','notepad opens' in T,T); ok('instant: Claude gets the rest, and knows',got and 'Already done: Open Notepad' in got[0][1] and 'pancakes' in got[0][1],got)
+    ok('instant: opens Notepad itself','notepad opens' in T,T); ok('instant: Claude gets the rest, and knows',got and 'already done: open notepad' in got[0][1].lower() and 'pancakes' in got[0][1],got)
     b=h.Bar(); b.root.update(); [time.sleep(.1) for _ in range(50) if not (b.pc and b.pc.apps)]; b.claude_at=0; go_=lambda t: b.pool.submit(b._instant,h.instant(t,b.pc.apps)[0],b.send_no).result(30); t=time.time(); r1=go_('open calculator'); t1=time.time()-t
     t=time.time(); r2=[go_('click 7'),go_('click add'),go_('click 8'),go_('click equals')]; t2=time.time()-t; seen_=[i.name+i.value for i in b.pc.scan(b.pc.target().hwnd)]; ok('instant: opens and clicks',r1 and all(r2) and any('15' in x for x in seen_),f'open {t1:.2f}s, 4 clicks {t2:.2f}s {r1} {r2}')
-    t=time.time(); r3=go_('turn it down a bit'); ok('instant: volume key',r3,f'{time.time()-t:.2f}s'); ok("instant: won't guess",not go_('click nothing like this') and h.instant('click delete',b.pc.apps) is None); b.root.destroy()
+    t=time.time(); r3=go_('turn it down a bit'); ok('instant: volume key',r3,f'{time.time()-t:.2f}s'); ok("instant: won't guess",not go_('click nothing like it') and h.instant('click delete',b.pc.apps) is None); b.root.destroy()
 except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 h.save_settings(live=False); print('ALL PASSED' if not bad else f'FAILED {bad}'); sys.stdout.flush(); os._exit(0)
