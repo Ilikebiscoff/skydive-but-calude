@@ -1,3 +1,4 @@
 <title>Claude</title><body style="font:16px sans-serif"><input placeholder="Search chats"><h1>How can I help?</h1><p>Some text</p>
 <div style="position:fixed;bottom:30px;left:100px;right:100px;border:1px solid #999;padding:12px" contenteditable role="textbox" aria-multiline="true" aria-label="Write your prompt to Claude" id=b></div>
-<script>const {ipcRenderer}=require('electron');b.addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();ipcRenderer.send('sent',b.innerText);b.innerText=''}})</script>
+<button id=s hidden style="position:fixed;bottom:4px;right:100px">Stop response</button>
+<script>const {ipcRenderer}=require('electron');b.addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();ipcRenderer.send('sent',b.innerText);b.innerText='';s.hidden=false;clearTimeout(window.t);window.t=setTimeout(()=>s.hidden=true,4000)}})</script>

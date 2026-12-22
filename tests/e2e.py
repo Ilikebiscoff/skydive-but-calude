@@ -117,8 +117,25 @@ except BaseException as e:
     bad+=1; x=e
     while getattr(x,'exceptions',None): x=x.exceptions[0]
     print('CRASH',''.join(traceback.format_exception(x))[-1500:])
+h.Ears.start=lambda s:None
+try:  # "While I talk": the real pop-up sends to the stand-in app without waiting for you to finish
+    cu=ctypes.windll.user32; cu.ShowWindow(cu.FindWindowW(None,'Claude'),9); time.sleep(5); SENT.write_text('')
+    b=h.Bar(); b.alone=-999; b.live=True; b.s.speaking.set(); at={}; t0=time.time()
+    def flip(): b.ears.on=not b.ears.on; return b.ears.on
+    b.ears.toggle=flip; b.ears.lost=lambda: False; b.summon(talk=False); b.toggle_mic()
+    say=lambda t: b.s.ui.put(('heard',t))
+    def watch2():
+        now=time.time()-t0
+        for line in SENT.read_text().splitlines(): at.setdefault(line,(round(now,1),b.ears.on,b.mode))
+        if len(at)<2 and now<25: b.root.after(50,watch2)
+        else: b.root.after(1500,b.root.destroy)
+    b.root.after(1500,lambda: say('Open Notepad.')); b.root.after(1900,lambda: say('Type hello.')); b.root.after(2400,lambda: say('And save it.')); b.root.after(50,watch2); b.root.mainloop()
+    one_,two_=at.get('Open Notepad.'),at.get('Type hello. And save it.')
+    ok('while I talk: starts before you finish',one_ and one_[1] and b.s.speaking.is_set(),at)
+    ok('while I talk: the rest waits for Claude, then goes',one_ and two_ and two_[1] and two_[0]-one_[0]>3.5,at)
+except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 try:  # what the bar and drawings look like
-    h.Ears.start=lambda s:None; b=h.Bar(); b.alone=-999; import mss,mss.tools
+    b=h.Bar(); b.alone=-999; import mss,mss.tools
     au=ctypes.windll.user32; au.SetWindowDisplayAffinity.argtypes=[ctypes.c_void_p,ctypes.c_uint]
     def snap(n):
         _,hw=b.handle(); au.SetWindowDisplayAffinity(hw,0); b.root.update(); time.sleep(.5)

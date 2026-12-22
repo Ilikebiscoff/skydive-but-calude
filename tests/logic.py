@@ -88,6 +88,33 @@ for g in ('Thank you.','Thanks for watching!',' you',''): assert h.Ears.GHOSTS.m
 assert not h.Ears.GHOSTS.match('Thank you card for mum')
 for w in ('stop','Stop!','Stop it now.','Stop, stop.'): assert h.STOP_ONLY.match(w)
 assert not h.STOP_ONLY.match('stop the music'); print('ears ok')
+# while I talk
+for w in ('Open Spotify.','Play some jazz!','Is it raining?'): assert h.whole(w),w
+for w in ('Open Spotify','Okay.','Send an email to.','Open the...','Open Notepad and.','Um.',''): assert not h.whole(w),w
+for w in ('Stop response','Stop','Stop generating'): assert h.CLAUDE_BUSY.match(w)
+assert not h.CLAUDE_BUSY.match('Stop smoking plan')
+class Mic:
+    on=True
+    def toggle(s): s.on=not s.on; return s.on
+    def forget(s): pass
+class Now:
+    def submit(s,f,*a): F=h.concurrent.futures.Future(); F.set_result(busy[0]); return F
+def bar():
+    b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic(); b.pool=Now(); b.pc=b.sending=b.asked=None; b.pending=[]; b.live=True; b.send_now=False
+    b.live_sent=b.asked_at=b.held=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
+    class M: config=lambda s,**k: None
+    b.mic=M(); b.s.speaking.set(); b.s.last_speech=time.time(); return b
+def turn(b,n=3):
+    for _ in range(n): b.asked_at=0; b.send_live()
+busy=[False]; b=bar(); b.pending=['Open Spotify.']; turn(b); assert b.sent==['Open Spotify.'] and b.ears.on and not b.pending   # sent mid-speech, mic still on
+b.live_sent-=2; busy[0]=True; b.pending=['Play some jazz.']; turn(b); assert len(b.sent)==1                                    # Claude's busy: wait
+b.pending.append('And turn it down.'); busy[0]=False; turn(b); assert b.sent[1:]==['Play some jazz. And turn it down.']        # then both go together
+b.live_sent-=2; b.pending=['Send an email to']; turn(b); assert len(b.sent)==2                                                 # half a sentence waits
+b.s.speaking.clear(); b.s.last_speech-=2; turn(b); assert len(b.sent)==3 and b.ears.on                                         # until you go quiet
+b.live_sent-=20; b.s.last_speech-=20; turn(b); assert not b.ears.on and 'Stopped listening.' in b.told and not b.send_now      # quiet for long: mic off
+b=bar(); b.s.speaking.clear(); b.s.last_speech=0; turn(b); assert b.ears.on                                                    # but not before you've begun
+b=bar(); b.s.speaking.clear(); b.pending=['Open the']; b.ears.on=False; b.send_now=True; turn(b); assert b.sent==['Open the'] and not b.send_now  # finished by hand
+print('live ok')
 # server rules with a stand-in lock
 class L:
     def __init__(s,*a): s.n=0

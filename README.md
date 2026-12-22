@@ -17,10 +17,15 @@ is also where Hands looks for updates.
 | Control | What it does |
 |---|---|
 | Ctrl+Alt+H | Open the pop-up and talk. Press again to send straight away |
+| While I talk | Turn on to have Claude start on each sentence while you're still talking |
 | Esc | Hide the pop-up |
 | Esc twice, or Stop | Stop what Claude is doing |
 | Move the mouse | Take over; Claude waits |
 | Screen button | Give Claude its own monitor and keep the rest, and the mouse, for yourself |
+
+**While I talk:** with this on, the mic stays on and each finished sentence goes to Claude straight
+away. If Claude is still busy, your next words wait until it's free. The mic turns off after 6 seconds
+of quiet, or press Ctrl+Alt+H. It can also hear music and other people, so headphones help.
 
 **Your own monitor:** with a screen picked, Claude presses buttons and fills in boxes in the
 background. A few apps only respond to the real mouse or keyboard. For those it waits for you to
