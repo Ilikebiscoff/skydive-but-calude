@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.12"
+VERSION = "2.13"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -118,6 +118,7 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.13", ["A switch for pointing: turn off \"what's this?\" noticing your mouse, in Settings or by right-clicking the pop-up."]),
     ("2.12", ["This page: see what changed in each version, and what's in a new one before you install it."]),
     ("2.11", ["My apps: pick what Claude uses for music, notes, searching, email, messages, videos and writing."]),
     ("2.10", ["Activity: see everything Claude is doing, and stop just one thing.",
@@ -2267,6 +2268,11 @@ def patience(text):
     return SEND_AFTER * (0.6 if whole(text) else 1)
 
 
+def points():
+    """Is noticing what your mouse is on, when you say "this", turned on?"""
+    return bool(settings().get("pointing", True))
+
+
 def rests(trail):
     """Where the mouse stopped while you talked, in order: up to three places."""
     stops = []
@@ -2384,6 +2390,7 @@ class Bar:
         self.menu.add_command(label="Settings and help", command=lambda: no_window(
             [sys.executable, str(Path(__file__).resolve()), "--open"]))
         self.menu.add_command(label="Show or hide Claude's cursors", command=self.switch_cursors)
+        self.menu.add_command(label="Turn pointing on or off", command=self.switch_pointing)
         self.menu.add_command(label="Hide", command=self.dismiss)
         self.menu.add_command(label="Quit Hands", command=self.quit)
         self.grab = (0, 0)
@@ -2571,6 +2578,12 @@ class Bar:
         save_settings(cursors=self.show_cursors)
         for name, c in self.crowd.items():
             self.point(name, c)
+
+    def switch_pointing(self):
+        on = not points()
+        save_settings(pointing=on)
+        self.tell("Pointing is on. Say \"this\" and Claude knows what your mouse is on." if on else
+                  "Pointing is off. Claude won't be told what your mouse is on.")
 
     def catch_up(self):
         """Settings changed in the app window work straight away."""
@@ -2771,7 +2784,7 @@ class Bar:
         self.show("strip")
         self.say(f"Sending: {text}")
         self.hide_at = time.time() + 90
-        spots = rests(self.trail or [self.mouse_at()]) if POINTING.search(text) else []
+        spots = rests(self.trail or [self.mouse_at()]) if POINTING.search(text) and points() else []
         self.trail = []
         self.sending = self.pool.submit(self._send, text, self.before, self.send_no, spots)
 
@@ -3460,6 +3473,9 @@ class Server:
     def pointed_at(self):
         """What the bar noticed under your mouse while you spoke."""
         import base64
+        if not points():
+            self.s.points.clear()
+            return ["They've turned pointing off in Hands. Ask what they mean, or use read_screen."]
         try:
             d = json.loads(POINT.read_text(encoding="utf-8"))["data"]
         except (OSError, ValueError, KeyError):
@@ -4237,6 +4253,8 @@ class App(Pane):
                     [("All", 0)] + [(str(i), i) for i in range(1, min(len(screens()), 6) + 1)], saved_screen())
         self.choice(p, "Claude's cursors", "Show where each agent is and what it's doing.", "cursors",
                     [("Off", False), ("On", True)], now.get("cursors", True))
+        self.choice(p, "Pointing", "Say “this” and Claude is told what your mouse is on.", "pointing",
+                    [("Off", False), ("On", True)], points())
         self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
@@ -4475,6 +4493,7 @@ class App(Pane):
             now = settings()
             if now:
                 for key, value in (("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
+                                   ("pointing", bool(now.get("pointing", True))),
                                    ("screen", saved_screen())):
                     self.paint[key](value)
             if self.again.get():  # opened a second time

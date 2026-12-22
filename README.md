@@ -48,7 +48,7 @@ own monitor, because with a shared mouse you'll see the windows swap.
 
 **Point and say "this":** rest your mouse on something and say "what's this?", "click this" or "move it over
 here". Hands notes what the mouse was on, plus a small picture around it, and Claude can ask for them.
-It ignores password managers.
+It ignores password managers. Turn it off in Settings, or by right-clicking the pop-up.
 
 **Cursors:** each job has its own coloured cursor with a label, like "music: Clicking Play", and the pop-up
 lists what they're all doing. On its own monitor, Claude gets one even when it's doing a single thing. You

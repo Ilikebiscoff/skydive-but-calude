@@ -202,6 +202,10 @@ f.ev.clear(); f.hit=(I('Button','Delete',rect=(40,40,50,50)),7); assert 'has mov
 sv.s.points[h.FIRST_POINT]['name']='Delete'; assert 'declined' in c() and ('click',45,45) not in f.ev                          # the rules still apply
 sv.s.points[h.FIRST_POINT]['hwnd']=99; assert 'has closed' in c()
 h.post(h.POINT,{'things':[thing()],'picture':None,'at':time.time()-900}); assert "weren't pointing" in sv.call('pointed_at',{})[0]
+h.post(h.POINT,{'things':[thing()],'picture':'aGk=','at':time.time()}); h.save_settings(pointing=False); out=sv.call('pointed_at',{}); assert len(out)==1 and 'turned pointing off' in out[0] and not sv.s.points   # switched off: nothing is told
+b=h.Bar.__new__(h.Bar); b.entry=type('E',(),{'delete':lambda *a:None})(); b.show=b.say=lambda *a,**k:None; b.before=None; b.send_no=1; b.pool=type('P',(),{'submit':lambda s,f,*a: a[-1]})(); b.mouse_at=lambda:(7,7)
+b.trail=[]; b.send("What's this?"); assert b.sending==[]; h.save_settings(pointing=True); b.send("What's this?"); assert b.sending==[(7,7)]; b.send('Open Notepad.'); assert b.sending==[]
+assert 'Button Play' in sv.call('pointed_at',{})[0]; said=[]; b.tell=said.append; b.switch_pointing(); assert not h.points() and 'off' in said[0]; b.switch_pointing(); assert h.points() and 'is on' in said[1]
 print('pointing ok')
 # Hands' own windows, settings changed in the app window, and uninstalling
 hd=h.Hands(Fake(),h.Shared())
