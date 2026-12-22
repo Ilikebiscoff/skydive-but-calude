@@ -80,7 +80,6 @@ KEEP_UP = 4                  # seconds do_together waits for the rest once the f
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
-SECRET = re.compile(r"password|passcode|passphrase")
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
 
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
@@ -204,6 +203,7 @@ DULL = re.compile(r"\b(uninstall|readme|read me|help|manual|documentation|websit
                   r"^(access|calculator|calendar|camera|clock|excel|feedback hub|file explorer|get started|mail|maps|"
                   r"media player|movies & tv|news|notepad|office|paint|people|photos|phone link|run|sound recorder|"
                   r"tips|to do|weather|word|wordpad)$", re.I)
+ANSWER = "A question from Hands is in the way. Only the user can answer it."
 FIRST_POINT = 900001  # ids for things you pointed at, far from the ones in the screen list
 # ---------------------------------------------
 
@@ -366,6 +366,10 @@ class Refused(Exception):
     """An action was blocked, declined or interrupted."""
 
 
+class Asking(Exception):
+    """A job has to ask the user first. The others carry on meanwhile."""
+
+
 @dataclasses.dataclass
 class Item:
     kind: str
@@ -404,6 +408,7 @@ class Shared:
         self.any_user = 0.0      # last time the person moved the mouse or typed
         self.last_user = 0.0     # the same, but only where it gets in Claude's way
         self.steps = 0
+        self.asking = False      # a question for the person is up, from a job
         self.box = None          # the one screen Claude may use, or None for all
         self.apart = False       # True when the person has another monitor to themselves
         self.unsaved = False     # there's news in cursors for the app window
@@ -437,6 +442,7 @@ class Hands:
         self.clicked = ""        # what it says where Claude last clicked in a picture
         self.no = self.over = 0  # the call it's on, and the call in which Claude dropped everything before
         self.running, self.used = threading.Lock(), time.time()
+        self.agreed = None       # the question the user has just said yes to, and what it was about
 
     # ----- reading the screen -----
     def scan(self):
@@ -537,15 +543,23 @@ class Hands:
         why = f" {self.blind}: use x and y from a picture of it, not names." if self.drawn and self.blind else ""
         return Refused(f'Nothing called "{name}" appeared.{why}')
 
-    def nearby(self, x, y):
+    def nearby(self, x, y, items=None):
         """The words at a place in a picture, or just beside it: a button is bigger than what it says on it."""
         best = None
-        for i in self.items.values():
+        for i in self.items.values() if items is None else items:
             l, t, r, b = i.rect
             tall, dx, dy = b - t, max(l - x, 0, x - r), max(t - y, 0, y - b)
             if i.kind == "Words" and dx <= 8 * tall and dy <= tall and (not best or dx + dy < best[0]):
                 best = dx + dy, i
         return best and best[1]
+
+    def readings(self, x, y, win):
+        """What it says at a place in a picture, read again close up in several ways, because small words are easily
+        missed and the ones beside them aren't what's being clicked. The nearest is first."""
+        seen = [self.nearby(x, y), *(self.nearby(x, y, found) for found in self.pc.close_up(win.hwnd, x, y, self.check_stop))]
+        away = lambda i: max(i.rect[0] - x, 0, x - i.rect[2])  # noqa: E731
+        seen = sorted((i for i in seen if i), key=away)
+        return [i for i in seen if away(i) <= away(seen[0]) + i.rect[3] - i.rect[1]]
 
     def glance(self):
         """A picture to go with the result when the window is only a picture, so Claude needn't ask for one.
@@ -729,10 +743,51 @@ class Hands:
         if exe == "applicationframehost.exe" and title.strip().lower() == "settings":
             raise Refused("Controlling Windows Settings is blocked.")
 
-    def confirm(self, question, noted=None):
+    def confirm(self, question, noted=None, names=()):
+        """Ask the user. `noted` is what to put in the log instead. `names` is what's being clicked: if it was read from
+        a picture, it can read a bit differently next time."""
+        if self.job:
+            was, those = self.agreed or ("", ())
+            if question != was and not {fold(n) for n in names} & {fold(n) for n in those}:
+                raise Asking(question, noted, names)
+            self.agreed = None
+            return
         self.tell("Asking you first")
-        ok = self.pc.ask(question)
-        self.log(f"ASKED {noted or question!r} -> {'yes' if ok else 'no'}")
+        self.answered(self.pc.ask(question), noted or question)
+
+    def questioned(self):
+        """Is a question up for the user, from here or from another Claude chat?"""
+        return self.s.asking or self.pc.question()
+
+    def asking(self, question, noted, names):
+        """Ask the user, while the other jobs carry on. Nothing gets clicked or typed until they've answered."""
+        while self.questioned():  # one at a time
+            self.check_stop()
+            yield True
+        self.tell("Asking you first")
+        self.s.asking, answer = True, []
+
+        def ask():
+            try:
+                answer.append(self.pc.ask(question))
+            finally:
+                self.s.asking = False
+        up, end = threading.Thread(target=ask, daemon=True), time.time() + 2
+        up.start()
+        while up.is_alive() and not self.pc.question() and time.time() < end:
+            time.sleep(0.01)  # it has to be up before anyone else has a go, or their typing could land in it
+        while up.is_alive():
+            try:
+                self.check_stop()
+            except Refused:
+                self.pc.take_back()
+            yield True
+        self.check_stop()
+        self.answered(bool(answer and answer[0]), noted or question)
+        self.agreed = question, names
+
+    def answered(self, ok, noted):
+        self.log(f"ASKED {noted!r} -> {'yes' if ok else 'no'}")
         self.s.last_user = 0
         if not ok:
             raise Refused("The user declined this. Stop and ask what they want.")
@@ -850,6 +905,11 @@ class Hands:
                     self.breathe()
                     time.sleep(0.05)
             return f"found {clean(a['name'])}" if a.get("name") else "waited"
+        while self.job and op not in ("open", "url") and self.questioned():  # or it could answer that by mistake
+            self.check_stop()
+            yield True
+        if op not in ("open", "url") and self.questioned():
+            raise Refused("The user has a question from Hands to answer first. Try again after that.")
         self.my_turn()
         if self.s.steps >= STEP_LIMIT:
             self.confirm(f"Claude has done {STEP_LIMIT} actions on this. Let it carry on?")
@@ -897,24 +957,31 @@ class Hands:
         self.pc.dodge(x, y)       # move our own bar if it's in the way
         under = self.pc.at(x, y)  # what's really there, in case something covers it
         self.guard(under.exe if under and under.exe else win.exe, win.title)
-        says = it if it and it.kind == "Words" else None
+        says, reads = it if it and it.kind == "Words" else None, []
         if it is None and self.unsure(win):
             self.dirty = True
             self.scan()  # a place in a picture: what does it say there now?
-            says = self.nearby(x, y) if self.drawn else None
+            reads = self.readings(x, y, win) if self.drawn else []
+            says = next(iter(reads), None)
         drawn = self.drawn and self.hwnd == win.hwnd
         there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
         # What a picture says is only for the question. The log and the reply go by what Claude called it.
         called = (clean(a.get("name") or "") if says else clean(names[0]) if names else "") or "that spot"
-        why = any(self.risky(i.name, win, i.kind) for i in there)
+        why = [i.name for i in [*there, *reads] if self.risky(i.name, win, i.kind)]
+        names = list(dict.fromkeys(why + names)) if reads else names
         if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
             why = why or self.risky(a["name"], win, "Words")
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
+
+        def alike():
+            """Does it still say that there? (It was read in several ways, so any one the same will do.)"""
+            now = self.readings(x, y, win) if reads else [i for i in [self.nearby(x, y)] if i]
+            return {fold(i.name) for i in now} & {fold(i.name) for i in reads or [says]}
         if why:
             self.confirm(f'Let Claude click "{clean(" / ".join(names))}" in {win.title[:60]}?',
-                         says and f"to click {called}")
+                         says and f"to click {called}", [i.name for i in reads])
             if not self.s.apart:
                 self.pc.focus(win.hwnd)
             self.dirty = True
@@ -923,15 +990,13 @@ class Hands:
                 win = self.pc.front()
             if says:  # and in a picture, make sure it's still what the user said yes to
                 self.scan()
-                now = self.nearby(x, y)
-                if not now or fold(now.name) != fold(says.name):
+                if not alike():
                     raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
         if says and not self.pc.still(win.hwnd, says.rect):  # it has changed since it was read
             self.dirty = True
             self.scan()
-            now = self.nearby(x, y)
-            if not now or fold(now.name) != fold(says.name):  # so start again, with all the rules
+            if not alike():  # so start again, with all the rules
                 if not tries:
                     raise Refused("The picture keeps changing. Look at it again.")
                 return self.op_click(a, tries - 1)
@@ -1100,7 +1165,13 @@ class Hands:
                 start = time.time()
                 waited = yield from self.patient(a)
                 had = self.pc.all() if self.job else None
-                done.append(waited or (yield from self.acting(a)))
+                self.agreed = None
+                while not waited:
+                    try:
+                        waited = yield from self.acting(a)
+                    except Asking as e:
+                        yield from self.asking(*e.args)
+                done.append(waited)
                 if a.get("op") == "wait":
                     self.log(f"{done[-1]}, {time.time() - start:.0f}s")
                 if self.job and a.get("op") not in ("open", "url"):
@@ -1220,7 +1291,7 @@ class Instant(Hands):
     def tell(self, text, spot=None, busy=True):
         pass  # the cursors belong to Claude
 
-    def confirm(self, question, noted=None):
+    def confirm(self, question, noted=None, names=()):
         raise Refused("That needs asking about first.")
 
     def go(self, a):
@@ -1271,14 +1342,19 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
-ALIKE = str.maketrans("01i|!58qv", "olllls" "bgy")  # what pixel letters get mistaken for
+ALIKE = str.maketrans("058qvw", "osbgyu")  # what pixel letters get mistaken for
+PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d")  # one blocky letter read as two
 
 
 def fold(text):
     """A name with the letters that a misread picture mixes up made the same: "De1ete Wor1d" -> "deleteworld"."""
-    return re.sub(r"[\W_]", "", text.lower().replace("rn", "m").replace("vv", "w").translate(ALIKE))
+    text = re.sub(r"[1i|!]", "l", text.lower())
+    for two, one in PAIRS:
+        text = text.replace(two, one)
+    return re.sub(r"[\W_]", "", text.translate(ALIKE))
 
 
+SECRET = re.compile("|".join(map(fold, ("password", "passcode", "passphrase"))))  # to look for in folded words
 GENERIC_WORDS = {fold(w) for w in "yes ok okay continue confirm next".split()}
 SHORT_RISKY = [fold(w) for w in "erase buy pay transfer allow authorise authorize install".split()]
 LONG_RISKY = [fold(w) for w in "delete purchase checkout subscribe uninstall".split()]
@@ -1319,6 +1395,7 @@ def one_off(a, b):
 def sounds_risky(name):
     """RISKY, for words read from a picture, where "Delete" may come out as "De1ete", "Dele te" or "DeleteWorld"."""
     joined = re.sub(r"(?<!\S)\w(?: \w)+(?!\S)", lambda m: m[0].replace(" ", ""), name)  # "D e l e t e"
+    joined = re.sub(r"(?i)\bf[il1](?=\w)", "a", joined)  # a blocky "A", as in "fillow"
     if RISKY.search(name) or RISKY.search(joined):
         return True
     whole = [w.strip("!?|'\"*-") for w in re.findall(r"[^\s,.;:/()]+", joined)]
@@ -1329,18 +1406,30 @@ def sounds_risky(name):
                 fold(w).endswith(r) and fold(w) != r for r in LONG_RISKY):
             return True
     words = [x.lower() for w in whole for x in re.split(r"(?<=[a-z])(?=[A-Z])", w) if x]
-    for w in words + ["".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)]:
+    for w in words + ["".join(words[i:i + n]) for n in (2, 3, 4) for i in range(len(words) - n + 1)]:
         if (w not in words or w not in RISKY_WORDS) and any(fold(w) == fold(r) or len(r) > 5 and len(fold(w)) == len(fold(r))
                                         and one_off(fold(w), fold(r)) for r in RISKY_WORDS):
             return True  # (spelled right, it was RISKY that let it through, like "don't allow")
     return False
 
 
+def beside(a, b):
+    """Is one read word straight after another, a space apart, and in letters of about the same size?"""
+    level = min(a[2] + a[4], b[2] + b[4]) - max(a[2], b[2])
+    return (-0.3 < (b[1] - a[1] - a[3]) / max(a[4], b[4]) <= 1 and level > 0.6 * max(a[4], b[4]))
+
+
 def lines_of(lines, scale=1, left=0, top=0):
     """Turn lines of read words, each (text, x, y, width, height), into things to click. Buttons side by side come
-    as one line, so a gap much wider than a space starts a new one."""
-    out = []
-    for words in lines:
+    as one line, so a gap much wider than a space starts a new one. And one button can come as two lines."""
+    out, rows = [], []
+    for words in sorted((list(line) for line in lines if line), key=lambda line: min(w[1] for w in line)):
+        row = next((r for r in rows if beside(max(r, key=lambda w: w[1] + w[3]), min(words, key=lambda w: w[1]))), None)
+        if row:
+            row += words
+        else:
+            rows.append(words)
+    for words in sorted(rows, key=lambda r: min(w[2] for w in r)):
         run = []
         for w in [*sorted(words, key=lambda w: w[1]), None]:
             if run and (w is None or w[1] - run[-1][1] - run[-1][3] > 1.2 * max(i[4] for i in [*run, w])):
@@ -1458,6 +1547,7 @@ class PC:
             ("GetCursorPos", w.BOOL, [ctypes.POINTER(w.POINT)]),
             ("IsZoomed", w.BOOL, [w.HWND]), ("BringWindowToTop", w.BOOL, [w.HWND]),
             ("FindWindowW", w.HWND, [w.LPCWSTR, w.LPCWSTR]),
+            ("FindWindowExW", w.HWND, [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]),
             ("AttachThreadInput", w.BOOL, [w.DWORD, w.DWORD, w.BOOL]),
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
             ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
@@ -1492,6 +1582,7 @@ class PC:
         self.apps = None
         self.reader, self.unreadable = None, 0  # reads words in pictures: see learn_to_read
         self.eyes, self.rest = None, 0.0  # the thread it reads on, and when to try again after it keeps failing
+        self.second = {}               # what a second look found that the first missed: {window: (when, the words)}
         self.read = {}                 # what it read last: {window: (picture, left, top, the words, when to look again)}
         self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
@@ -1610,7 +1701,8 @@ class PC:
         i, ex = self.info(hwnd), self.u.GetWindowLongW(hwnd, -20)
         l, t, r, b = self.rect(hwnd)
         overlay = ex & (0x80 | 0x20 | 0x08000000) and not ex & 0x40000
-        return bool(i.title and i.exe not in SKIP and i.cls not in SHELL and not overlay
+        asks = i.cls == "#32770" and i.title == "Hands"  # another Claude chat's question
+        return bool(i.title and i.exe not in SKIP and i.cls not in SHELL and not overlay and not asks
                     and r - l > 40 and b - t > 40)
 
     def all(self):
@@ -2073,7 +2165,13 @@ class PC:
             now = self._grab({"left": l, "top": t, "width": r - l, "height": b - t})
         except Exception:
             return False
-        return now.tobytes() == was[0].crop((l - was[1], t - was[2], r - was[1], b - was[2])).tobytes()
+        return self.alike(box, was[:3], (now, l, t))
+
+    @staticmethod
+    def alike(box, *pictures):
+        """Is this place alike in both pictures, each (picture, left, top)?"""
+        a, b = (p[0].crop((box[0] - p[1], box[1] - p[2], box[2] - p[1], box[3] - p[2])) for p in pictures)
+        return a.tobytes() == b.tobytes()
 
     def recognise(self, img, check):
         job, end = self.eyes.submit(self.reader, img), time.time() + 4
@@ -2088,7 +2186,7 @@ class PC:
     def words(self, hwnd, fresh=True, check=lambda: None):
         """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
         tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageOps
         if time.time() < self.rest:
             return None
         was = self.read.get(hwnd)
@@ -2109,6 +2207,17 @@ class PC:
                 k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
                 size = max(1, int(img.width * k)), max(1, int(img.height * k))
                 found = lines_of(self.recognise(img.resize(size, Image.BICUBIC), check), k, l, t)
+                clear = lambda i: not any(overlap(i.rect, f.rect) for f in found)  # noqa: E731
+                when, extra = self.second.get(hwnd, (0, []))
+                if fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
+                    # Light letters on something busy are often missed, so look again with only what's bright.
+                    bright = ImageOps.invert(img.convert("L").point(lambda v: max(0, v - 120) * 2)).resize(size, Image.BICUBIC)
+                    extra, when = lines_of(self.recognise(bright, check), k, l, t), time.time()
+                else:  # what that found last time, where it still looks the same
+                    extra = [i for i in extra if self.alike(i.rect, was[:3], (img, l, t))]
+                extra = [i for i in extra if clear(i)]
+                self.second = {hwnd: (when, extra)}
+                found = found + extra
         except Refused:  # they pressed Stop
             raise
         except Exception as e:
@@ -2121,6 +2230,29 @@ class PC:
         self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
         self.read[hwnd] = img, l, t, found, now + max(0.4, 2 * (now - start))
         return list(found)
+
+    def close_up(self, hwnd, x, y, check=lambda: None):
+        """Read the part of a picture around one place, in several ways: a list of what each one made of it."""
+        from PIL import Image, ImageDraw, ImageOps
+        l, t, r, b = overlap((x - 150, y - 32, x + 150, y + 32), self.client(hwnd)) or (0, 0, 0, 0)
+        if not self.reader or time.time() < self.rest or r - l < 40 or b - t < 20:
+            return []
+        img, out = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}), []
+        for p in self.over(hwnd):
+            ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
+        grey = img.convert("L")
+        dark = ImageOps.autocontrast(ImageOps.invert(grey), cutoff=1)
+        bright, strong = (ImageOps.invert(grey.point(f)) for f in (
+            lambda v: max(0, v - 120) * 2, lambda v: max(0, min(255, (v - 90) * 4))))
+        try:
+            for pic, k in ((img, 1), (img, 2), (dark, 2), (bright, 1), (bright, 4), (strong, 4)):
+                big = pic.resize((pic.width * k, pic.height * k), Image.BICUBIC)
+                out.append(lines_of(self.recognise(big, check), k, l, t))
+        except Refused:  # they pressed Stop
+            raise
+        except Exception as e:
+            log(f"reading close up: {type(e).__name__}: {str(e)[:120]}")
+        return out
 
     def again(self, it):
         """The same thing as it is right now, if it hasn't changed and nothing covers it."""
@@ -2220,6 +2352,8 @@ class PC:
                                 round((py - top) * 65535 / max(1, h - 1)))])
         if button == "none":  # just move there
             return move(x, y)
+        if self.answers(x, y):
+            raise Refused(ANSWER)
         if slow:
             p = self.w.POINT()
             self.u.GetCursorPos(self.c.byref(p))
@@ -2243,6 +2377,8 @@ class PC:
             time.sleep(0.03)
 
     def type(self, text):
+        if self.answers():
+            raise Refused(ANSWER)
         ev = []
         for ch in text.replace("\r\n", "\n"):
             if ch == "\n":
@@ -2256,6 +2392,8 @@ class PC:
         time.sleep(0.01)
 
     def key(self, mods, key):
+        if self.answers():
+            raise Refused(ANSWER)
         vk = VK[key]
         ext = 1 if vk in range(33, 47) else 0
         ev = [self.kev(MOD[m]) for m in mods] + [self.kev(vk, flags=ext), self.kev(vk, flags=ext | 2)]
@@ -2739,6 +2877,25 @@ class PC:
     def ask(self, question):
         # Yes/No, "No" by default, on top, and counts as No after a minute.
         return self.u.MessageBoxTimeoutW(None, question, "Hands", 0x50134, 0, 60000) == 6
+
+    def question(self, mine=False):
+        """A question of ours that's up now, from this Claude chat or (unless `mine`) any other."""
+        box = None
+        while box := self.u.FindWindowExW(None, box, "#32770", "Hands"):
+            if self.u.IsWindowVisible(box) and (not mine or self.pid(box) == self.me):
+                return box
+        return None
+
+    def take_back(self):
+        """Close our question, as a No: they've pressed Stop."""
+        box = self.question(mine=True)
+        if box:
+            self.u.PostMessageW(box, 0x111, 7, 0)
+
+    def answers(self, x=None, y=None):
+        """Would a click here, or a key now, land on a question that only the user may answer?"""
+        box = self.question()
+        return box and (self.u.GetForegroundWindow() == box if x is None else inside(self.rect(box), x, y))
 
 
 def start_apps():
@@ -4704,11 +4861,11 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     while not (box := lowest_box(seen, b - t)) and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
         seen = pc.scan(hwnd)
-    if box:
+    if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
-    else:
+    elif not box:
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:
@@ -4805,8 +4962,8 @@ class Server:
 
     def _ready(self):
         if self.hands is None:
-            from PIL import Image, ImageChops, ImageDraw, ImageStat
-            assert ImageChops and ImageDraw and ImageStat
+            from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat
+            assert ImageChops and ImageDraw and ImageOps and ImageStat
             Image.init()
             self.hands = Hands(PC(self.s), self.s)
             self.hands.pc.learn_to_read()
