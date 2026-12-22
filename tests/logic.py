@@ -91,6 +91,10 @@ assert not h.STOP_ONLY.match('stop the music'); print('ears ok')
 # while I talk
 for w in ('Open Spotify.','Play some jazz!','Is it raining?'): assert h.whole(w),w
 for w in ('Open Spotify','Okay.','Send an email to.','Open the...','Open Notepad and.','Um.',''): assert not h.whole(w),w
+P=h.Ears.punctuate; assert P('Open notepad',True)=='Open notepad.' and P('Is it raining?',True)=='Is it raining?' and P('Send an email to',True)=='Send an email to' and P('After that',True)=='After that'
+assert P('type a very long list with.',False)=='type a very long list with' and not h.whole(P('Open the big red',False))
+c,ph,sp=mk(); secs(c,1,.001); secs(c,1,.1); secs(c,.6,.001); assert c.paused
+c=h.Chopper(lambda a: ph.append(c.paused),lambda o:0,longest=2); c.noise=.0005; ph.clear(); [c.feed(np.full(480,.3,'float32')) for _ in range(75)]; assert ph==[False],ph
 for w in ('Stop response','Stop','Stop generating'): assert h.CLAUDE_BUSY.match(w)
 assert not h.CLAUDE_BUSY.match('Stop smoking plan')
 class Mic:

@@ -122,7 +122,8 @@ SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}  # des
 STOP_ONLY = re.compile(r"^\W*(stop|cancel|abort)(\W+(it|that|now|everything|please|stop))*\W*$", re.I)
 # "While I talk" sends a sentence once it's finished. Ending in one of these means it isn't.
 UNFINISHED = re.compile(r"\b(a|an|the|my|your|his|her|their|this|and|or|but|so|then|to|for|from|with|of|in|on|"
-                        r"at|by|into|about|called|named|saying|says|if|when|because|um|uh|er|like)\W*$", re.I)
+                        r"at|by|into|about|called|named|saying|says|if|when|because|um|uh|er|like|that|next|also|"
+                        r"some|is|are|please|can you|could you|i want|i want you)\W*$", re.I)
 CLAUDE_BUSY = re.compile(r"^\W*stop( (response|responding|generating|claude))?\W*$", re.I)  # its Stop button
 # ---------------------------------------------
 
@@ -726,6 +727,8 @@ class Job:
 
     def __init__(self, name):
         self.name, self.windows = name, []  # the newest is the one in use
+        self.last = None  # the process its latest window belongs to
+        self.had = set()  # what was open when it got that window, so it never takes over one of yours
         self.on = self.caret = self.caret_hwnd = None
 
 
@@ -1007,13 +1010,12 @@ class PC:
     def job_window(self):
         """The window this job is working in, or a box that has opened over it."""
         job = self.job
-        if not job.windows:
+        if not job.last:
             raise Refused("This job has no window yet. Start it with open or url.")
-        last = job.windows[-1]
         job.windows = [w for w in job.windows if self.u.IsWindow(w[0]) and self.pid(w[0]) == w[1]
                        and w[0] not in self.taken]
         if not job.windows:  # some apps swap a loading window for the real one
-            new = next((h for h in self.all() if self.pid(h) == last[1] and h not in self.taken
+            new = next((h for h in self.all() if self.pid(h) == job.last and h not in job.had and h not in self.taken
                         and self.workable(h) and self.here(h)), None)
             if not new:
                 raise Refused("This job's window has closed. Use open or url to carry on.")
@@ -1031,6 +1033,7 @@ class PC:
     def claim(self, hwnd):
         if self.job and hwnd:
             self.job.windows = [w for w in self.job.windows if w[0] != hwnd] + [(hwnd, self.pid(hwnd))]
+            self.job.last, self.job.had = self.pid(hwnd), set(self.all())
 
     def adopt(self, had):
         """If this job's app has just opened another window, carry on in that one."""
@@ -1816,6 +1819,7 @@ class Chopper:
         self.noise, self.buf, self.levels = 0.004, [], []
         self.pre = collections.deque(maxlen=8)
         self.silent = 0
+        self.paused = True  # did the last phrase end at a pause, or was it cut for being long?
 
     def feed(self, block):
         import numpy as np
@@ -1841,9 +1845,11 @@ class Chopper:
         elif len(self.buf) >= self.longest:
             # No pause yet: cut at the quietest point in the last 1.2 seconds.
             tail = self.levels[-40:]
+            self.paused = False
             self.emit(len(self.buf) - 40 + min(range(40), key=tail.__getitem__) + 1)
 
     def flush(self):
+        self.paused = True
         self.emit(len(self.buf))
         self.on_speaking(False)
 
@@ -1865,6 +1871,7 @@ class Ears:
         self.jobs = queue.Queue()
         self.model = self.stream = self.chop = None
         self.before = ""
+        self.live = False  # "While I talk"
         self.batch = 0  # goes up on Stop, so older speech is thrown away
 
     def start(self):
@@ -1909,15 +1916,16 @@ class Ears:
     def phrase(self, audio):
         with self.s.lock:
             self.s.transcribing += 1
-        self.jobs.put((self.batch, audio))
+        self.jobs.put((self.batch, audio, self.chop.paused))
 
     def work(self):
         self.load()
         while True:
-            batch, audio = self.jobs.get()
+            batch, audio, paused = self.jobs.get()
             try:
                 text = self.transcribe(audio) if self.model and batch == self.batch else ""
                 if text and batch == self.batch:
+                    text = self.punctuate(text, paused) if self.live else text
                     self.before = (self.before + " " + text)[-120:]
                     self.s.ui.put(("heard", text))
             except Exception as e:
@@ -1933,6 +1941,14 @@ class Ears:
             condition_on_previous_text=False, initial_prompt=self.before or None)
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob < 0.6).strip()
         return "" if self.GHOSTS.match(text) else text
+
+    @staticmethod
+    def punctuate(text, paused):
+        """The speech model often leaves out full stops. For "While I talk", a pause after what could
+        be a whole sentence counts as one, and a cut in the middle of talking doesn't."""
+        if not paused:
+            return text.rstrip(". ")
+        return text if text[-1] in ".?!,;:-…" or UNFINISHED.search(text) else text + "."
 
     def forget(self):
         self.batch += 1
@@ -2016,6 +2032,7 @@ class Bar:
         self.pool = concurrent.futures.ThreadPoolExecutor(1)  # Windows work on one thread
         self.pc = self.turn = self.server = None
         self.ears = Ears(self.s)
+        self.ears.live = self.live
         self.build()
         self.screen = -1
         self.pick_screen(saved_screen(), quiet=True)
@@ -2294,7 +2311,7 @@ class Bar:
         self.live_button.config(text=f"While I talk: {'on' if self.live else 'off'}")
 
     def switch_live(self):
-        self.live = not self.live
+        self.live = self.ears.live = not self.live
         save_settings(live=self.live)
         self.show_live()
         self.say("Claude starts on each sentence while you carry on talking. Headphones help, or it "

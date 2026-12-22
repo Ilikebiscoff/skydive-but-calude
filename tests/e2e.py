@@ -137,6 +137,7 @@ async def main():
                 kill=[x for x in pc.all() if pc.rect(x)[0]>=500 and pc.info(x).exe in ('notepad.exe','win32calc.exe')]; [subprocess.run(['taskkill','/f','/pid',str(pc.pid(x))],capture_output=True) for x in kill]; await asyncio.sleep(1)
                 tx,d,_=await call('do_together',{'jobs':[{'job':f'n{i}','actions':note(f'round {n} note {i}')+[{'op':'type','text':f' end {i}'}]} for i in range(4)]+[{'job':'sums','actions':sums(str(n+5),'8')}]}); r_=await reads('n0','n1','n2','n3','sums')
                 ok(f'apart: five jobs, round {n+1}',all(f"'round {n} note {i} end {i}'" in r_[f'n{i}'] for i in range(4)) and f"'{n+13}'" in r_['sums'] and u.GetForegroundWindow()==me and mine.read_text()=='0123456789'*4,(f'{d:.1f}s',{k:v[60:150] for k,v in r_.items()}))
+            await call('do',{'job':'web','actions':[{'op':'key','keys':'ctrl+w'},{'op':'wait','seconds':1}]}); tx,_,_=await call('do',{'job':'web','actions':[{'op':'scroll','direction':'down'}]}); ok('apart: closing its browser window never moves it to another','has closed' in tx and any('msedge' in pc.info(x).exe and pc.info(x).title for x in pc.all()),(tx[:200],[pc.info(x).title for x in pc.all()][:8]))
             page2.write_text('<title>Pay</title><h1>Pay page</h1><button onclick="document.title=1">Buy now</button>'); job=asyncio.create_task(no2())
             tx,_,_=await call('do_together',{'jobs':[{'job':'web','actions':[{'op':'url','url':f'http://127.0.0.1:{web.server_port}/q.html'},{'op':'wait','name':'Pay page','seconds':15},{'op':'click','name':'Buy now'}]},{'job':'sums','actions':[{'op':'click','name':'7'}]}]}); await job; ok('apart: a job still asks before Buy now','declined' in tx and 'clicked 7' in tx,tx[:500])
             run[0]=False; h.save_settings(screens=None,screen=0)
@@ -185,7 +186,7 @@ except Exception: bad+=1; traceback.print_exc(file=sys.stdout)
 try:  # out loud: recorded speech, at talking speed, through the real pop-up with "While I talk" on
     ps2=ps.replace('s.wav','s2.wav').replace('Open Spotify, and play some jazz. Then turn the volume down a little bit.','Open Notepad. Type a shopping list with milk and eggs. Then add bread to the list. After that, open the calculator. And work out twelve times nine.'); assert ps2!=ps
     subprocess.run(['powershell','-NoProfile','-Command',ps2],check=True); w=wave.open('s2.wav'); a2=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype('float32')/32768
-    import threading; SENT.write_text(''); b=h.Bar(); b.alone=-999; b.live=True; E=b.ears; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]
+    import threading; SENT.write_text(''); b=h.Bar(); b.alone=-999; E=b.ears; b.live=E.live=True; E.model=e.model; E.load=lambda: None; threading.Thread(target=E.work,daemon=True).start(); T={}; got=[]
     def feed():
         t=time.time(); T['start']=t
         for i in range(10**6):

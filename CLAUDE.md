@@ -63,6 +63,8 @@ because an older exe updates itself.
 
 ## Things that already went wrong
 
+- The speech model often leaves out full stops, so "While I talk" takes a pause as the end of a
+  sentence (`Ears.punctuate`). Test it with real audio: typed-in sentences hid this in 2.5.
 - **Never print to stdout in `--mcp`.** It's Claude's pipe.
 - **Load big libraries before `mcp.run()`.** Importing one later, while another thread reads stdin,
   froze the server on Windows. `frozen.log` shows where a call is stuck after 20 seconds.
