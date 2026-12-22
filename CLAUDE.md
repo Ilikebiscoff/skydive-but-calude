@@ -47,6 +47,10 @@ only waiting overlaps, never typing. `PC.taken` keeps jobs out of each other's w
 job gets `stopped`, so one that was only thinking still hears about it. Jobs exist because the Claude app's
 own sub-agents reportedly can't reach desktop extensions. If they can, each just uses its own job name.
 
+A job waiting for an app yields too (`PC.arriving`); `pending` and `fits()` stop two jobs taking each other's new
+window. `follow()` moves a job from a launcher to the game it started (by parent process). `do_together` stops waiting
+for slow jobs `KEEP_UP` seconds after the first is done: they're "still going", and the next call to one says how it ended.
+
 **Cursors:** `Hands.tell()` posts where each job is and what it's doing to `cursors.json`, and `Bar.herd()`
 draws them. Each goes about a second after its job finishes. The app window's Activity page lists the same
 file, including Claude's ordinary work (`hidden`, so no extra cursor), and can stop one job (`stop_job()`).

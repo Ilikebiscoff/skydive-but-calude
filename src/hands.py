@@ -139,6 +139,7 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
 CHANGES = [
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
+              "An agent's picture of its window no longer shows another agent's window by mistake.",
               "Claude hears from a quick agent straight away, without waiting for the slow ones."]),
     ("2.16", ["Instant commands: Hands does simple things itself while you talk, like \"open Spotify\" or \"turn it down\".",
               "While I talk: say \"and then\" and the part before it goes to Claude straight away."]),
@@ -204,7 +205,8 @@ thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
 - Games and their launchers are pictures, with no names to read. Use `look`, click by `x` and `y`, then `look` \
-again. A launcher starts the game in a new window and its job moves there by itself, so `wait`, then `look`.
+again. A launcher starts the game in a new window and its job moves there by itself, so `wait`, then `look`. \
+Games pause when another window comes forward, so do the last step in the game after the other jobs are done.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
 extra one keeps the user waiting.
 - Use keyboard shortcuts when they're quicker. When finished, say so in one short sentence.
@@ -893,7 +895,9 @@ class Hands:
         self.check_stop()
         if self.job and not self.s.apart:  # its window may be behind another job's
             self.my_turn()
-            self.pc.front()
+            if self.pc.come_forward():  # give Windows a moment to draw it, or the picture is of the last one
+                time.sleep(0.2)
+                self.pc.settle()
         if self.pc.visible() & NO_LOOK:
             raise Refused("A password app is on screen. Ask the user to close it.")
         img, left, top = self.pc.shot()
@@ -1486,6 +1490,11 @@ class PC:
         if full:
             self.u.ShowWindow(hwnd, 3)
         time.sleep(0.15)
+
+    def come_forward(self):
+        """Bring this job's window to the front. True if it wasn't there already."""
+        before = self.u.GetForegroundWindow()
+        return self.front().hwnd != before
 
     def front(self):
         """The app being worked on, brought forward if our bar has the focus."""

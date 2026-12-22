@@ -11,6 +11,7 @@ class Fake:
     def target(s): return s.win
     front=target
     def focus(s,x): pass
+    def come_forward(s): return False
     def dodge(s,x,y): pass
     def scan(s,x): return list(s.items)
     def at(s,x,y): return s.under
