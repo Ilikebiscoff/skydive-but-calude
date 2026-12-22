@@ -2,3 +2,13 @@
 2026-12-22 21:10:56  note: opened Notepad
 2026-12-22 21:10:56  note: typed 18 characters
 2026-12-22 21:10:58  speech ready on cpu: base.en
+2026-12-22 21:11:02  game: opened Minecraft Launcher
+2026-12-22 21:11:06  game: do, 1 step
+2026-12-22 21:11:07  game: found Installations, 5s
+2026-12-22 21:11:07  game: REFUSED Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.
+2026-12-22 21:11:09  game: do, 5 steps
+2026-12-22 21:11:10  game: clicked PLAY
+2026-12-22 21:11:22  game: found Singleplayer, 13s
+2026-12-22 21:11:23  game: clicked Singleplayer
+2026-12-22 21:11:23  game: found Create New World, 1s
+2026-12-22 21:11:24  game: clicked My survival

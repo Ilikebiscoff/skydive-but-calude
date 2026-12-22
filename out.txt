@@ -1,26 +1,49 @@
-## _options 0.0s ok
-
-## do_together {"jobs": [{"job": "game", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}]}, {"job": "note", "actions": [{"op": "open", "name": "notepad"}, {"op": "type", "text": "Shopping list\nmilk"}]}]} 0.0-5.9s
-Job game: still going. Carry on with the others, then use read_screen or do with this job name: that waits for it, and says how it went.
-Job note: Done: opened Notepad; typed 18 characters.
+## do {"job": "game", "actions": [{"op": "click", "x": 608, "y": 557}]} 0.0-1.1s
+Before this: Done: opened Minecraft Launcher; found Installations.
+Now: Done: nothing.
+Stopped at click: Nothing was clicked. In a picture, say in `label` what you can see at that x and y, word for word.
 <screen>
-Window: *Untitled - Notepad (notepad.exe)
-[1] Document Text Editor = 'Shopping list milk'
-[2] Button Line up
-[3] Button Line down
-[4] Button Column left
-[5] Button Column right
-[6] Text Ln 2, Col 5
-[7] Text 100%
-[8] Text Windows (CRLF)
-[9] Text UTF-8
-[10] MenuItem System
-[11] Button Minimize
-[12] Button Maximize
-[13] Button Close
-[14] MenuItem File
-[15] MenuItem Edit
-[16] MenuItem Format
-[17] MenuItem View
-[18] MenuItem Help
+Window: Minecraft Launcher (minecraftlauncher.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[10] Words MINECRAFT: JAVA EDITION
+[11] Words News
+[12] Words Play
+[13] Words Installations
+[14] Words Skins
+[15] Words Patch Notes
+[16] Words Minecraft: Java Edition
+[17] Words Minecraft for Windows
+[18] Words Minecraft Dungeons
+[19] Words Minecraft Legends
+[20] Words Latest release
+[21] Words 1.21.4
+[22] Words Settings
+[23] Words player
 </screen>
+Here's a picture of it, 1016x659. x and y in do and show now go by this one, so there's no need for look.
+[picture look_game_1.jpg]
+
+## do {"job": "game", "actions": [{"op": "click", "x": 608, "y": 557, "label": "PLAY"}, {"op": "wait", "name": "Singleplayer", "seconds": 45}, {"op": "click", "name": "Singleplayer"}, {"op": "wait", "name": "Create New World"}, {"op": "click", "x": 300, "y": 115, "label": "My survival"}]} 3.0-18.1s
+Done: clicked PLAY; found Singleplayer; clicked Singleplayer; found Create New World; clicked My survival.
+<screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[38] Words Search...
+[39] Words Mg survival
+[40] Words survival.
+[41] Words A:EIEI
+[59] Words Survival. Mode, Wer•sian: I.ZI.A
+[60] Words Neu Norld
+[61] Words New World
+[45] Words 4:31
+[62] Words Survival Mode, Version.
+[47] Words Selected World
+[58] Words Create Neu L40rld
+[48] Words Edit
+[50] Words fie—Create
+[51] Words Back
+[52] Words Select World
+[63] Words 1
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+[picture look_game_1.jpg]

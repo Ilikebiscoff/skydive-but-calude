@@ -1,1 +1,7 @@
--
+launcher splash
+launcher window open
+clicked PLAY
+game window open
+menu up after 8s
+clicked Singleplayer
+clicked New World
