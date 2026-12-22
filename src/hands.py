@@ -162,7 +162,8 @@ CHANGES = [
               "When you ask for separate things, like a video and a game, Hands tells Claude to use agents.",
               "Talk while Claude is busy: Hands presses Claude's \"Send now\" button if it can find it. If not, your message waits its turn.",
               "What Claude was doing on your PC carries on when you send a new message. Stop still stops everything.",
-              "VOICE-TEXT-TO-COME",
+              "Hands hears you better: it knows names like MrBeast and your own apps, and it can hear a quiet microphone.",
+              "With an NVIDIA graphics card, it gets a bigger speech model by itself (1.6 GB) while you carry on. Change it in Settings.",
               "The problem report says which tools and agents Claude used."]),
     ("2.17", ["Agents keep up with games: when a launcher like Minecraft's starts the game, its agent moves to the game's window.",
               "Agents wait for slow apps instead of giving up after 8 seconds, and the others carry on meanwhile.",
@@ -3170,6 +3171,8 @@ class Ears:
             import ctranslate2
             can = ctranslate2.get_supported_compute_types("cuda") if ctranslate2.get_cuda_device_count() else ()
             self.gpu = next((k for k in ("int8_float16", "int8_float32") if k in can), None)
+            if self.gpu:
+                log("graphics card: {:.1f} of {:.1f} GB free".format(*graphics_memory()))
         except Exception as e:
             log(f"graphics card: {e}")
         self.settle()
@@ -3229,12 +3232,11 @@ class Ears:
             began = time.time()
             list(m.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
         took = time.time() - began
-        if device == "cpu" and self.pick == "auto":
-            if name == "base.en":
-                self.quick = took
-            elif self.using and took > self.SLOW:
-                self.quick = 9.0
-                raise RuntimeError(f"too slow here, {took:.1f}s")
+        if device == "cpu" and name == "base.en":
+            self.quick = took
+        elif device == "cpu" and self.pick == "auto" and self.using and took > self.SLOW:
+            self.quick = 9.0
+            raise RuntimeError(f"too slow here, {took:.1f}s")
         return m
 
     def ready(self):
@@ -3392,8 +3394,8 @@ class Ears:
 
     def transcribe(self, audio):
         parts, _ = self.model.transcribe(
-            audio, language="en", beam_size=5 if self.using and self.using[0] == "cuda" else 1, vad_filter=True, without_timestamps=True,
-            condition_on_previous_text=False, **self.hint())
+            audio, language="en", beam_size=5 if self.using and self.using[0] == "cuda" else 1, vad_filter=True,
+            without_timestamps=True, condition_on_previous_text=False, **self.hint())
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob < 0.6).strip()
         return "" if self.GHOSTS.match(text) else text
 
