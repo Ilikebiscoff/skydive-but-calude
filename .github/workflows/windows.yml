@@ -52,4 +52,4 @@ jobs:
         shell: bash
         run: |
           git config user.name hands-test; git config user.email noreply@github.com
-          git checkout -q --orphan test-results; git rm -rq --cached . ; git add -f results; git commit -qm "Results $GITHUB_RUN_NUMBER"; git push -qf origin test-results
+          git checkout -q --orphan test-results; git rm -rfq --cached . ; git add -f results; git commit -qm "Results $GITHUB_RUN_NUMBER"; git push -qf origin test-results
