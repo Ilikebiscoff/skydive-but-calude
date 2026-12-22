@@ -1,0 +1,8 @@
+ready 21:10:49
+read_screen
+do
+do_together
+look
+show
+pointed_at
+use_screen
