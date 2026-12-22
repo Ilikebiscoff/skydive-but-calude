@@ -49,10 +49,11 @@ jobs:
             $d = "C:\user $kind"; mkdir $d | Out-Null; $s = [IO.File]::ReadAllText("$PWD\Hands.bat")
             if ($kind -eq 'wrong') { $s = $s -replace 'UV_SHA256=bf2a', 'UV_SHA256=0000' }
             [IO.File]::WriteAllText("$d\Hands.bat", $s); $env:USERPROFILE = $d
-            cmd /c "`"$d\Hands.bat`" < nul" 2>&1 | Select-Object -Last 8 | Out-Host
+            Set-Content "$d\none.txt" ''; $p = Start-Process "$d\Hands.bat" -RedirectStandardInput "$d\none.txt" -RedirectStandardOutput "$d\out.txt" -PassThru
+            foreach ($i in 1..90) { Start-Sleep 1; if ($p.HasExited) { break } }; Get-Content "$d\out.txt" | Select-Object -Last 8 | Out-Host
             $there = Test-Path "$d\.local\bin\uvw.exe"; "$(if ($there -eq ($kind -eq 'right')) {'PASS'} else {'FAIL'}) Hands.bat with the $kind file: installed uv = $there"
           }
-          Start-Sleep 5; Get-Process | ? MainWindowTitle -like 'Set up Hands*' | % { "PASS setup opened: $($_.MainWindowTitle)" }; exit 0
+          Start-Sleep 5; Get-Process | ? MainWindowTitle -like 'Set up Hands*' | % { "PASS setup opened: $($_.MainWindowTitle)" }; Get-Process python*,uv* -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0
   upgrade:
     runs-on: windows-latest
     timeout-minutes: 15
