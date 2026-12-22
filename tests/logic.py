@@ -909,6 +909,7 @@ FakeWhisper.broken|={C0,('cpu','small.en')}; assert e.hear(sound)=='' and e.fail
 e.bad.clear(); FakeWhisper.broken=set(); e.move_up(); assert e.using and e.model and not e.failed and len([1 for k,_ in e.s.ui.queue if k=='status'])==1   # it tries again later by itself
 assert ears(here=(h.BEST,'small.en')).using==B and ears(mem=(2,8),here=(h.BEST,'small.en')).using==S1 and ears(mem=(3.9,4)).rungs()[0]==S1 and ears(mem=(0,0)).rungs()[0]==S1
 e=ears(broken=('net',)); e.move_up(); assert e.using==S1 and e.next is None and "try again" in says(e)[-1] and e.hear(sound)      # no internet
+e=ears(); h.save_settings(talk='off'); e.move_up(); assert not gets and e.next is None and e.using==S1; h.save_settings(talk='always'); e.move_up(); assert gets==[h.BEST]   # talking is off, so no big download
 e=ears(disk=2.5); e.move_up(); assert not gets and e.next is None and '4 GB of free disk' in says(e)[-1]                           # a full disk
 e=ears(broken=(B,)); e.move_up(); assert gets==[h.BEST] and e.next is None and e.using==S1; e.move_up(); assert gets==[h.BEST]   # won't open: carry on as before
 assert ears(broken=(S1,)).using==C0 and ears('fast').rungs()[0]==S1 and ears('best',mem=(2.5,4)).rungs()[0]==B and ears('best',mem=(1,4)).rungs()[0]==S1

@@ -3415,6 +3415,8 @@ class Ears:
         if self.using not in rungs and self.moved == pick:  # a game has taken the memory since, but it still works
             return
         if not speech_files(name):
+            if talking() == "off":  # it can wait until you want to talk
+                return
             size = SPEECH.get(name, (0, 3.1))[1]
             if free_space() < size + 2:
                 log(f"better speech needs {size + 2:.1f} GB of disk space")
@@ -6066,13 +6068,13 @@ class App(Pane):
     def settings(self, p):
         self.words(p, "Settings", 16, bold=True, gap=(0, 10))
         now = settings()
-        self.choice(p, "Talking", "“Hands open” means only\nwhile this window is open.", "talk",
+        self.choice(p, "Talking", "“Hands open”: while this window is open.", "talk",
                     [("Off", "off"), ("Hands open", "app"), ("Any time", "always")], talking())
-        self.choice(p, "While I talk", "Claude starts on each sentence while you're still talking.", "live",
+        self.choice(p, "While I talk", "Claude starts on each sentence as you go.", "live",
                     [("Off", False), ("On", True)], bool(now.get("live")))
         self.choice(p, "Send after a pause of", "How long you go quiet before it sends.", "send_after",
                     [("Short", 0.8), ("Normal", 1.3), ("Long", 2.5)], now.get("send_after", 1.3))
-        self.choice(p, "Claude's screen", "Give Claude its own monitor and keep the rest, and the mouse.", "screen",
+        self.choice(p, "Claude's screen", "Give Claude its own monitor, keep the rest.", "screen",
                     [("All", 0)] + [(str(i), i) for i in range(1, min(len(screens()), 6) + 1)], saved_screen())
         self.choice(p, "Claude's cursors", "Show where each agent is and what it's doing.", "cursors",
                     [("Off", False), ("On", True)], now.get("cursors", True))
@@ -6080,9 +6082,9 @@ class App(Pane):
                     [("Off", False), ("On", True)], points())
         self.choice(p, "Mouse speed", "Slow glides, so you can follow along.", "mouse",
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
-        self.choice(p, "Instant commands", "Hands does simple things itself, like “open Spotify”.", "instant",
+        self.choice(p, "Instant commands", "Simple things at once, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
-        self.choice(p, "Speech", "Better speech is a 1.6 GB download,\nand needs an NVIDIA card.", "speech_model",
+        self.choice(p, "Speech", "Better: 1.6 GB download, NVIDIA only.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
 
