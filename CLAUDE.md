@@ -33,7 +33,9 @@ is told "(Already done: ...)" in your words, never a window's title. `split_off(
 `Ears.peek()` listens ahead so they work without a pause.
 
 **Every message starts with `ASK`** ("Use the Hands tools: "), added in `Bar._send()`. Without it, Claude picked
-its own computer control on the owner's PC.
+its own computer control on the owner's PC. If `several()` is sure you asked for separate things, `AGENTS` goes after it,
+because Claude did them one by one anyway. It must stay quiet for one thing or dependent steps: `logic.py` lists plenty of
+phrases, so add any that go wrong. Neither may ever contain text from the screen.
 
 **While I talk** (`Bar.live`, off by default): `send_live()` sends each finished sentence (`whole()`)
 with the mic still on. `claude_free()` holds the next one while the Claude app shows its Stop button,
@@ -50,6 +52,16 @@ own sub-agents reportedly can't reach desktop extensions. If they can, each just
 A job waiting for an app yields too (`PC.arriving`); `pending` and `fits()` stop two jobs taking each other's new
 window. `follow()` moves a job from a launcher to the game it started (by parent process). `do_together` stops waiting
 for slow jobs `KEEP_UP` seconds after the first is done: they're "still going", and the next call to one says how it ended.
+
+**Pictures** (games): `Hands.picture()` means UI Automation finds nothing but the window's own buttons. Then `PC.words()` reads
+the window with Windows' OCR (`Reader`) into items of kind `Words`, which have no `el`. Other windows over it are blacked out
+first. Names may be misread: `misread()` allows one wrong letter, and `sounds_risky()` is `RISKY` for misread words, so change
+them together. Results that end in a picture bring a small one along (`glance()`), and clicks are held for `HOLD` seconds.
+Only the server loads `Reader`: it brings an old `msvcp140.dll`, which could break the speech model in the pop-up. If OCR isn't
+there, everything works by `look`, x and y.
+
+**Log:** `Server.called()` notes each tool, like "do_together, 2 agents: video, minecraft", and `Hands.log()` puts the job's name
+first. Never log typed text or what was read from a picture.
 
 **Cursors:** `Hands.tell()` posts where each job is and what it's doing to `cursors.json`, and `Bar.herd()`
 draws them. Each goes about a second after its job finishes. The app window's Activity page lists the same
@@ -84,6 +96,8 @@ re-reading the window, and falls back to a full read if in any doubt. `tests/see
 itself, because it's untrusted. `Hands.pointed()` checks it's still there before a click.
 
 ## Changing something
+
+(New lines in hands.py's dependency list? `windows.yml` and `scan.yml` read its first 23 lines.)
 
 1. Edit `src/`. Raise `VERSION` in hands.py, or installed copies won't update.
 2. `python build.py`
@@ -133,6 +147,7 @@ the old version.
 
 ## Not proven yet
 
+Reading and clicking in the real Minecraft is unproven: the tests use a stand-in with plain letters, not its pixel font.
 The tests use a stand-in for the Claude app (`tests/fake`), recorded speech, and one screen split in
 two. A real spoken request through the real Claude app, a real mic and two real monitors still need
 trying. For a bug report, ask for `hands.log`, `frozen.log` and `setup.log` from the `.hands` folder.
