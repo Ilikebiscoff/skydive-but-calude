@@ -1,20 +1,22 @@
-## do {"job": "g", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}]} 0.0-0.0s
-The user stopped this job. Do nothing more on it unless they've asked for it again since. If so, start it again with open or url.
-
-## do {"job": "g", "actions": [{"op": "click", "x": 608, "y": 557, "label": "PLAY"}, {"op": "wait", "name": "Singleplayer", "seconds": 45}, {"op": "click", "x": 300, "y": 115, "label": "spot"}]} 3.0-3.0s
+## do {"job": "k", "actions": [{"op": "open", "name": "minecraft"}, {"op": "wait", "name": "Installations", "seconds": 20}]} 0.0-0.0s
 Stopped by the user. Do nothing more until they ask for something new.
 
-## do {"job": "g", "actions": [{"op": "click", "name": "Singleplayer"}, {"op": "wait", "name": "Create New World"}, {"op": "click", "x": 300, "y": 115, "label": "My survival"}]} 20.0-20.3s
+## do {"job": "k", "actions": [{"op": "click", "x": 608, "y": 557, "label": "PLAY"}, {"op": "wait", "name": "Singleplayer", "seconds": 45}, {"op": "click", "x": 300, "y": 115, "label": "spot"}]} 3.0-3.0s
+Stopped by the user. Do nothing more until they ask for something new.
+
+## do {"job": "k", "actions": [{"op": "click", "name": "Singleplayer"}, {"op": "wait", "name": "Create New World"}, {"op": "click", "x": 300, "y": 115, "label": "My survival"}]} 20.0-20.3s
 Done: nothing.
 Stopped at click: This job has no window yet. Start it with open or url.
 (Screen not read: This job has no window yet. Start it with open or url.)
 
-## do {"job": "g", "actions": [{"op": "click", "x": 355, "y": 475, "label": "Delete"}]} 24.0-24.3s
+## do {"job": "k", "actions": [{"op": "click", "x": 355, "y": 475, "label": "Delete"}]} 24.0-24.3s
 Done: nothing.
 Stopped at click: This job has no window yet. Start it with open or url.
 (Screen not read: This job has no window yet. Start it with open or url.)
 
-## do {"job": "n", "actions": [{"op": "open", "name": "minecraft 1.21.4"}, {"op": "click", "name": "Delete"}]} 24.5-24.5s
-The user stopped this job. Do nothing more on it unless they've asked for it again since. If so, start it again with open or url.
+## do {"job": "m", "actions": [{"op": "open", "name": "minecraft 1.21.4"}, {"op": "click", "name": "Delete"}]} 25.5-26.6s
+Done: nothing.
+Stopped at open: No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.
+(Screen not read: This job has no window yet. Start it with open or url.)
 
-## _stop 30.0s pressed Stop
+## _stop 31.0s pressed Stop

@@ -97,3 +97,12 @@
 2026-12-22 21:19:52  g: do, 1 step
 2026-12-22 21:19:52  g: REFUSED This job has no window yet. Start it with open or url.
 2026-12-22 21:19:53  n: do, 2 steps
+2026-12-22 21:19:58  stopped: from the bar
+2026-12-22 21:20:12  k: do, 2 steps
+2026-12-22 21:20:15  k: do, 3 steps
+2026-12-22 21:20:32  k: do, 3 steps
+2026-12-22 21:20:32  k: REFUSED This job has no window yet. Start it with open or url.
+2026-12-22 21:20:36  k: do, 1 step
+2026-12-22 21:20:36  k: REFUSED This job has no window yet. Start it with open or url.
+2026-12-22 21:20:38  m: do, 2 steps
+2026-12-22 21:20:38  m: REFUSED No app called minecraft 1.21.4 is installed. Similar: minecraft launcher, microsoft edge, pgadmin 4.
