@@ -10,7 +10,9 @@ def ok(name, good, extra=''):
 def wait(f, s=30):
     e = time.time() + s
     while time.time() < e:
-        if f(): return True
+        try:
+            if f(): return True
+        except PermissionError: pass  # the update is putting the new file in place right now
         time.sleep(.2)
     return False
 snap = lambda n: subprocess.run([sys.executable, 'snap.py', f'results/{n}.png'])
