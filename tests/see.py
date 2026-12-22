@@ -1,7 +1,7 @@
 """Ways to see the screen, timed and sized on real apps: python tests/see.py <folder with hands.py>. Windows only."""
 import io, os, statistics, subprocess, sys, time
 sys.stdout.reconfigure(encoding='utf-8', errors='replace'); sys.path.insert(0, sys.argv[1]); import ctypes; ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); import hands as h
-pc = h.PC(h.Shared()); H = h.Hands(pc, pc.s); pc.load_apps(); a = pc.a; rows = []
+pc = h.PC(h.Shared()); H = h.Hands(pc, pc.s); pc.load_apps(); pc.learn_to_read(); a = pc.a; rows = []
 def jpg(img): b = io.BytesIO(); w = min(h.SHOT_WIDTH, img.width); s = img.resize((w, round(img.height * w / img.width))); s.save(b, 'JPEG', quality=75); return s
 def way(app, name, fn, cost, n=7):
     try:
@@ -23,8 +23,6 @@ for app, open_, thing in (('calculator', {'op': 'open', 'name': 'calculator'}, '
     way(app, 'only what changed', lambda: H.describe(), text); way(app, 'list, one word', lambda: H.only(it.name), text); way(app, 'whole list', lambda: H.describe(full=True), text)
     way(app, 'buttons only', lambda: a.ElementFromHandle(w).FindAllBuildCache(4, buttons, pc.cache).Length, none); way(app, 'list asked one by one', lambda: one_by_one(w), none, 3)
     way(app, 'picture of the window', lambda: jpg(window()), pic); way(app, 'picture of the screen', lambda: jpg(pc.shot()[0]), pic)
-    try:
-        import winocr; way(app, 'reading text from a picture', lambda: winocr.recognize_pil_sync(window(), 'en')['text'], text, 3)
-    except ImportError: print('no winocr')
+    if pc.reader: way(app, 'reading words from a picture', lambda: (pc.read.clear(), ' '.join(i.name for i in pc.words(w) or []))[1], text, 5)
 for r in rows: print(f'{r[0]:<11} {r[1]:<28} {r[2]:7.0f} ms  about {r[3]:5} tokens')
 sys.stdout.flush(); os._exit(0)

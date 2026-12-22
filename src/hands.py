@@ -11,6 +11,12 @@
 #   "comtypes>=1.4; sys_platform == 'win32'",
 #   "nvidia-cublas-cu12; sys_platform == 'win32'",
 #   "nvidia-cudnn-cu12>=9,<10; sys_platform == 'win32'",
+#   "winrt-Windows.Foundation==3.2.1; sys_platform == 'win32'",
+#   "winrt-Windows.Foundation.Collections==3.2.1; sys_platform == 'win32'",
+#   "winrt-Windows.Globalization==3.2.1; sys_platform == 'win32'",
+#   "winrt-Windows.Graphics.Imaging==3.2.1; sys_platform == 'win32'",
+#   "winrt-Windows.Media.Ocr==3.2.1; sys_platform == 'win32'",
+#   "winrt-Windows.Storage.Streams==3.2.1; sys_platform == 'win32'",
 # ]
 # ///
 """Hands for Windows: talk, and the Claude desktop app works your PC.
@@ -66,11 +72,13 @@ LIVE_QUIET = settings().get("live_quiet", 6)          # "While I talk": seconds 
 MAX_JOBS = 5                 # things Claude can do at the same time, each in its own window
 STEP_LIMIT = 100             # actions per request before it asks to carry on
 SHOT_WIDTH = 1280
+GLANCE_WIDTH = 800           # the smaller picture that comes with a result, when a window is only a picture
 MAX_ITEMS = 220
 SLOW_START = 30              # seconds an agent gives an app to open its window, while the others carry on
 LONGEST = (15, 45)           # the longest one `wait` can be, in seconds: without a name, and for a name
 KEEP_UP = 4                  # seconds do_together waits for the rest once the first job is done
 MAX_RUN = 20                 # clicks in one `names` list
+HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
 
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
              "conhost.exe", "openconsole.exe"}
@@ -82,6 +90,10 @@ RISKY = re.compile(
     r"(?<!don't )(?<!don’t )(?<!do not )"
     r"\b(delete|erase|empty recycle bin|buy|pay|purchase|place order|order now|"
     r"place your order|checkout|check out|subscribe|transfer|allow|authori[sz]e|(un)?install)\b", re.I)
+# The same words, as they come out when a picture is misread: see fold().
+RISKY_WORDS = ("delete erase buy pay purchase checkout subscribe transfer allow authorise authorize install uninstall "
+               "ordernow placeorder").split()
+GAME = re.compile(r"GLFW|LWJGL|Unity|Unreal|Valve|YYGameMaker")  # window classes with no names inside to look for
 GENERIC = re.compile(r"^\W*(yes|ok|okay|continue|confirm|next)\W*$", re.I)
 COMMANDS = re.compile(r"\b(cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|wt)\b|"
                       r"\.(exe|bat|cmd|ps1|vbs|msi|lnk)\b", re.I)
@@ -115,6 +127,7 @@ POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month
                       r"\b(right|over|in|from|to|up|down|it) (here|there)\b|\bthat (one|button|thing)\b|"
                       r"\b(what|who)('s|’s| is| does| was) that\b|\b(here|that)\W*$", re.I)
 ASK = "Use the Hands tools: "  # starts every message, or Claude may pick its own computer control
+AGENTS = "These are separate things, so call do_together with one job for each: "  # after ASK, when they are
 OWN = re.compile(r"^((Set up|Uninstall) )?Hands( [\d.]+)?$")  # titles of Hands' own windows, not the pop-up
 # The My apps page: each kind of thing, what it's called there, and what to use until you pick (first one found).
 APP_KINDS = {
@@ -195,8 +208,8 @@ calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "
 - When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
 "browser", "email", "messages", "videos" or "writing" (documents). If they do name an app, open that one. For \
 websites and searches use `url`, which opens in their browser.
-- When they ask for two or more separate things, use `do_together` by default, one job for each, \
-without being asked for agents. Each job gets its own window and they run at the same time. Start each \
+- When they ask for two or more separate things, like a video and a game, always make `do_together` your first \
+call, one job for each, without being asked for agents. Don't do them one after the other with `do`. Each job gets its own window and they run at the same time. Start each \
 job with open or url, and pass the same `job` name to later calls. With more than 5, start 5 and do the \
 rest as those finish. If one comes back as "still going", carry on with the others, then use its name to \
 see how it ended before you say it's done. Steps that need each other, or the same window, stay in order in one job. If they \
@@ -204,8 +217,10 @@ ask for one at a time, do that. If several agents use these tools, each needs it
 thing, leave `job` out.
 - If a message ends with "(pointing)", the user is pointing at something with their mouse: call \
 `pointed_at` first to find out what "this" or "here" means.
-- Games and their launchers are pictures, with no names to read. Use `look`, click by `x` and `y`, then `look` \
-again. A launcher starts the game in a new window and its job moves there by itself, so `wait`, then `look`. \
+- Games are only pictures. Hands reads the words in them where it can, so click and `wait` by `name` as usual, and \
+put several steps in one call. A letter may be misread. For anything without words, use `x` and `y` from the picture \
+that comes back with each result; you only need `look` for a bigger one. A launcher starts the game in a new window \
+and its job moves there by itself, so `wait` for the name of the first button you need, with 45 `seconds`, twice if it's slow. \
 Games pause when another window comes forward, so do the last step in the game after the other jobs are done.
 - Don't announce a plan or explain each step: act first. Most requests need only one call, and every \
 extra one keeps the user waiting.
@@ -377,17 +392,26 @@ class Hands:
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
         self.stopped = False     # the user stopped this job
+        self.drawn = False       # the window is only a picture, like a game
+        self.blind, self.blind_since = "", 0.0  # why the words in it can't be read, and since when
+        self.clicked = ""        # what it says where Claude last clicked in a picture
         self.running, self.used = threading.Lock(), time.time()
 
     # ----- reading the screen -----
     def scan(self):
+        self.drawn = False
         win = self.pc.target()
         if win.exe in NO_LOOK:
             raise Refused("Reading this app is blocked.")
         if win.hwnd != self.hwnd:
             self.ids, self.lines, self.hwnd = {}, {}, win.hwnd
+            self.blind_since, self.clicked = 0.0, ""
         count, items = collections.Counter(), {}
-        found = [i for i in self.pc.scan(win.hwnd) if inside(self.s.box, *i.centre)]
+        found = self.pc.scan(win.hwnd)
+        self.drawn = self.picture(found)
+        words = self.words(win) if self.drawn else None
+        self.blind_since = (self.blind_since or time.time()) if self.drawn and words is None else 0.0
+        found = [i for i in found + (words or []) if inside(self.s.box, *i.centre)]
         self.more = max(0, len(found) - MAX_ITEMS)
         for it in found[:MAX_ITEMS]:
             key = (it.kind, it.name)
@@ -416,9 +440,13 @@ class Hands:
             new[n] = line
         self.lines = new
         head = f"Window: {clean(win.title)} ({win.exe})\n"
+        words = [v for k, v in new.items() if self.items[k].kind == "Words"]
+        if words:
+            return head + ("It's a picture. These words were read from it, so a letter may be wrong. Click them by name, "
+                           "or anything else by x and y:\n") + "\n".join(words)
         if not new:
             return head + "Nothing readable here. Use look."
-        if self.picture():
+        if self.drawn:
             return head + "It's a picture, so there's nothing to read. Use look, then click by x and y."
         changed = [v for k, v in new.items() if old.get(k) != v]
         gone = [k for k in old if k not in new]
@@ -430,25 +458,90 @@ class Hands:
         text = head + "Changed since last time:\n" + "\n".join(changed)
         return text + (f"\nGone: {gone}" if gone else "")
 
-    def picture(self):
+    @staticmethod
+    def picture(items):
         """Only the window's own buttons can be read, as with games."""
         return all(i.kind in ("Button", "MenuItem") and plain(i.name) in (
-            "system", "minimize", "maximize", "restore", "close", "minimise", "maximise") for i in self.items.values())
+            "system", "minimize", "maximize", "restore", "close", "minimise", "maximise") for i in items)
+
+    def words(self, win):
+        """What it says in a window that's only a picture. None if that can't be read, and then `blind` says why."""
+        self.blind = "It's a picture, and Windows can't read the words in it on this PC"
+        if not self.pc.reader:
+            return None
+        try:
+            self.guard(win.exe, win.title)
+        except Refused:  # nothing in it could be clicked anyway
+            self.blind = "It's in an app that Hands leaves alone"
+            return None
+        if self.pc.visible() & NO_LOOK:
+            self.blind = "It's a picture, which can't be read while a password app is on screen"
+            return None
+        if self.job and not self.s.apart and time.time() - self.s.last_user > 0.8 and self.pc.buried(win.hwnd):
+            try:
+                self.pc.come_forward()
+            except Refused:
+                pass
+        words = self.pc.words(win.hwnd, self.dirty)
+        self.blind = "" if words is not None else self.blind
+        return words
+
+    def hopeless(self, want, win):
+        """Is waiting for this name a waste of time? In a picture that can't be read, only a new window or title could
+        bring it, so give up unless it sounds like one."""
+        return self.blind_since and time.time() - self.blind_since > 4 and want.split()[0] not in win.title.lower()
+
+    def missing(self, name):
+        why = f" {self.blind}: use x and y from a picture of it, not names." if self.drawn and self.blind else ""
+        return Refused(f'Nothing called "{name}" appeared.{why}')
+
+    def nearby(self, x, y):
+        """The words at a place in a picture, or just beside it: a button is bigger than what it says on it."""
+        best = None
+        for i in self.items.values():
+            l, t, r, b = i.rect
+            tall, dx, dy = b - t, max(l - x, 0, x - r), max(t - y, 0, y - b)
+            if i.kind == "Words" and dx <= 8 * tall and dy <= tall and (not best or dx + dy < best[0]):
+                best = dx + dy, i
+        return best and best[1]
+
+    def glance(self):
+        """A small picture to go with the result when the window is only a picture, so Claude needn't ask for one.
+        (what to say about it, the picture), or nothing."""
+        if not self.drawn:
+            return []
+        try:
+            if self.job and not self.s.apart:  # its window may be behind another job's
+                if time.time() - self.s.last_user < 0.8:
+                    return []
+                if self.pc.come_forward():
+                    time.sleep(0.2)
+                    self.pc.settle()
+            size, picture = self.capture(False, GLANCE_WIDTH, 70)
+        except Refused as e:
+            return [f"(No picture: {e})"]
+        except Exception as e:
+            log(f"glance: {type(e).__name__}: {e}")
+            return []
+        return [f"Here's a picture of it, {size}. x and y from it work in do and show, so there's no need for look.", picture]
 
     def only(self, word):
         """Just the things whose name or value has this in it."""
         self.describe(full=True)
         want = plain(word)
         got = [line for n, line in self.lines.items() if (i := self.items[n]) and want and (
-            want in plain(i.name) or not i.password and want in plain(i.value))]
+            want in plain(i.name) or not i.password and want in plain(i.value)
+            or i.kind == "Words" and fold(want) and fold(want) in fold(i.name))]
         return "\n".join(got) or f"Nothing with {clean(word)!r} in it, out of {len(self.lines)} things."
 
     def read(self, args):
         word = args.get("find")
-        return [self.wrap(lambda: self.only(word) if word else self.describe(full=True))]
+        text = self.wrap(lambda: self.only(word) if word else self.describe(full=True))
+        seen = [] if word else self.glance()
+        return ["\n".join([text, *seen[:1]]), *seen[1:]]
 
-    def find(self, name, wait=None):
-        """Find something by its visible name, waiting for it to appear."""
+    def find(self, name, wait=None, title=False):
+        """Find something by its visible name, waiting for it to appear. With `title`, a game's own title will do."""
         wait = self.patience if wait is None else min(wait, self.patience) if self.job else wait
         want, start = plain(name), time.time()
         if not want:
@@ -456,7 +549,15 @@ class Hands:
         word, was = re.compile(rf"(?<!\w){re.escape(want)}(?!\w)"), None
         while True:
             self.check_stop()
-            self.scan()
+            try:
+                win = self.scan()
+            except Refused:  # a launcher has gone and its game isn't up yet
+                if not title or time.time() - start > wait:
+                    raise
+                time.sleep(0.1)
+                continue
+            if title and self.drawn and word.search(win.title.lower()):
+                return None
             # A looser match has to wait a moment, in case the exact one is about to appear. That's
             # less likely once the screen has stopped changing.
             now = [(i.kind, i.name) for i in self.items.values()]
@@ -464,8 +565,8 @@ class Hands:
             was = now
             if best:
                 return best
-            if time.time() - start > wait:
-                raise Refused(f'Nothing called "{name}" appeared.')
+            if time.time() - start > wait or self.hopeless(want, win):
+                raise self.missing(name)
             time.sleep(0.05)
 
     def quick(self, a):
@@ -486,15 +587,21 @@ class Hands:
 
     def seek(self, want, word, loose):
         """The best match on screen now. Whole words only, so "Play" never means "Delete playlist"."""
-        best = None
+        best, words = None, [i for i in self.items.values() if i.kind == "Words"]
+        heading = min(words, key=lambda i: i.rect[1], default=None)
         for it in self.items.values():
             have = plain(it.name)
             score = 2 if have == want else 1 if word.search(have) else 0
             if not score or (score == 1 and not loose):
                 continue
-            rank = (score, it.kind != "Text", have.startswith(want), -len(have))
+            # In a picture, the top line is probably a heading, and a button below it can say the same.
+            rank = (score, it.kind != "Text", have.startswith(want), -len(have), it is not heading)
             if best is None or rank > best[0]:
                 best = (rank, it)
+        if not best and loose and words:  # a letter may have been misread, but only if that leaves no doubt
+            near = [i for i in words if misread(want, plain(i.name))]
+            near = [i for i in near if i is not heading] or near
+            return near[0] if len(near) == 1 else None
         return best and best[1]
 
     def aim(self, a):
@@ -517,7 +624,7 @@ class Hands:
         if a.get("id") in self.s.points:
             return self.pointed(self.s.points[a["id"]])
         if a.get("id") is not None:
-            if self.dirty:
+            if self.dirty or self.drawn:  # (games change by themselves)
                 it = self.quick(a)
                 if it:
                     return it, it.centre
@@ -567,7 +674,7 @@ class Hands:
     def confirm(self, question):
         self.tell("Asking you first")
         ok = self.pc.ask(question)
-        log(f"ASKED {question!r} -> {'yes' if ok else 'no'}")
+        self.log(f"ASKED {question!r} -> {'yes' if ok else 'no'}")
         self.s.last_user = 0
         if not ok:
             raise Refused("The user declined this. Stop and ask what they want.")
@@ -577,13 +684,15 @@ class Hands:
         """Could this spend money, delete something, or grant access?"""
         if kind in ("Link", "Text", "ListItem", "TreeItem", "DataItem") and len(name.split()) > 6:
             return False  # a headline that mentions "buy" or "install", not a control
-        if RISKY.search(name):
+        if RISKY.search(name) or kind == "Words" and sounds_risky(name):
             return True
         if not GENERIC.match(name):
             return False
         # A plain "Yes" or "OK": what is the box asking?
         asking = [i.name for i in self.items.values() if i.kind == "Text"] if win.cls == "#32770" else []
-        return any(RISKY.search(t) for t in [win.title, *asking])
+        if self.drawn and win.hwnd == self.hwnd:  # a game's own box
+            asking = [i.name for i in self.items.values() if i.kind == "Words"]
+        return any(RISKY.search(t) or self.drawn and sounds_risky(t) for t in [win.title, *asking])
 
     def runs_code(self, name, win):
         """Would opening this in File Explorer start a program?"""
@@ -591,7 +700,16 @@ class Hands:
             return False
         return bool(PROGRAM.search(name.strip()) or PROGRAM.search(self.pc.real_name(win.hwnd, name)))
 
+    def secret(self, f, win):
+        """Is this a password field? In a picture, all there is to go by is what it said where Claude clicked."""
+        return f and f.password or self.drawn and win.hwnd == self.hwnd and re.search(
+            r"password|passcode|passphrase", fold(self.clicked))
+
     # ----- showing what each job is doing -----
+    def log(self, msg):
+        """For problem reports: which job did this. (Never the text being typed.)"""
+        log(clean(f"{self.job.name}: {msg}" if self.job else msg, 300))
+
     def tell(self, text, spot=None, busy=True):
         """Move this job's cursor, and say what it's up to. Claude gets one too when it works on its
         own screen, because the real mouse stays with you."""
@@ -646,7 +764,7 @@ class Hands:
         self.check_stop()
         if op == "wait":
             if a.get("name"):
-                self.find(a["name"], min(float(a.get("seconds", 5)), LONGEST[1]))
+                self.find(a["name"], min(float(a.get("seconds", 5)), LONGEST[1]), title=True)
             else:
                 end = time.time() + min(float(a.get("seconds", 0.5)), LONGEST[0])
                 while time.time() < end:
@@ -667,7 +785,7 @@ class Hands:
         self.dirty = True
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
-        log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
+        self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
         return done
 
     def op_open(self, a):
@@ -700,9 +818,16 @@ class Hands:
         self.pc.dodge(x, y)       # move our own bar if it's in the way
         under = self.pc.at(x, y)  # what's really there, in case something covers it
         self.guard(under.exe if under and under.exe else win.exe, win.title)
-        there = [i for i in (it, under) if i and i.name]
+        says = it if it and it.kind == "Words" else None
+        if it is None and (self.drawn and self.hwnd == win.hwnd or GAME.match(win.cls)):
+            self.scan()  # a place in a picture: what does it say there now?
+            says = self.nearby(x, y)
+        drawn = self.drawn and self.hwnd == win.hwnd
+        there = [i for i in (it or says, under) if i and i.name]
         names = list(dict.fromkeys(i.name for i in there))
         why = any(self.risky(i.name, win, i.kind) for i in there)
+        if says and a.get("name"):  # it may have been misread, so go by what Claude called it too
+            why = why or self.risky(a["name"], win, "Words")
         if a.get("double") and any(self.runs_code(n, win) for n in names):
             why = True
         if why:
@@ -713,11 +838,19 @@ class Hands:
             if it:  # things may have moved while the question was up
                 it, (x, y) = self.locate(a)
                 win = self.pc.front()
+            if says:  # and in a picture, make sure it's still what the user said yes to
+                self.scan()
+                now = self.nearby(x, y)
+                if not now or fold(now.name) != fold(says.name):
+                    raise Refused("The picture changed while the user was being asked. Look at it again.")
         self.check_stop()
         self.tell(f"Clicking {names[0]}" if names else "Clicking", (x, y))
+        self.clicked = says.name if says else ""
         self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
-                      bool(a.get("real")), self.check_stop)
-        return f"clicked {names[0] if names else 'that spot'}"
+                      bool(a.get("real")), self.check_stop, HOLD if drawn else 0)
+        if drawn:
+            self.pc.moved = time.time()  # give it a moment to draw what comes next, before reading that
+        return f"clicked {clean(names[0]) if names else 'that spot'}"
 
     def op_type(self, a):
         text = a.get("text") or ""
@@ -728,7 +861,7 @@ class Hands:
             time.sleep(0.05)
         win, f = self.pc.front(), self.pc.focused()
         self.guard(win.exe, win.title)
-        if f and f.password:
+        if self.secret(f, win):
             raise Refused("That's a password field. The user has to type it.")
         if win.exe in ("explorer.exe", "searchhost.exe", "startmenuexperiencehost.exe") \
                 and COMMANDS.search(text):
@@ -756,7 +889,7 @@ class Hands:
         if "win" in mods and key not in SAFE_WIN:
             raise Refused("That Windows shortcut is blocked. Use open for apps.")
         f = self.pc.focused()
-        if f and f.password and len(key) == 1:
+        if len(key) == 1 and self.secret(f, win):
             raise Refused("That's a password field. The user has to type it.")
         if self.s.apart and key in ("enter", "space") and not (f and f.kind in TYPING):
             f, a = self.pc.peek(win.hwnd), {**a, "real": True}
@@ -826,8 +959,8 @@ class Hands:
         while want and not self.pc.menu_open():  # another job would close an open menu
             self.check_stop()
             try:
-                self.scan()
-                if op == "wait" and word.search(self.pc.target().title.lower()):
+                win = self.scan()
+                if op == "wait" and word.search(win.title.lower()):
                     return f"found {clean(name)}"
             except Refused:  # a launcher has gone and its game isn't up yet
                 if op != "wait" or time.time() - start > limit:
@@ -839,6 +972,8 @@ class Hands:
             if waited > limit or self.seek(want, word, loose):
                 self.patience = 0.2
                 break
+            if self.hopeless(want, win):
+                raise self.missing(name)
             yield True
         return None
 
@@ -863,18 +998,21 @@ class Hands:
         for a in self.each(args.get("actions") or []):
             try:
                 self.tell(self.doing(a))
+                start = time.time()
                 waited = yield from self.patient(a)
                 had = self.pc.all() if self.job else None
                 done.append(waited or (yield from self.acting(a)))
+                if a.get("op") == "wait":
+                    self.log(f"{done[-1]}, {time.time() - start:.0f}s")
                 if self.job and a.get("op") not in ("open", "url"):
                     self.pc.adopt(had)
             except Refused as e:
                 problem = f"\nStopped at {a.get('op')}: {e}"
-                log(f"REFUSED {e}")
+                self.log(f"REFUSED {e}")
                 break
             except Exception as e:
                 problem = f"\nStopped at {a.get('op')}: {type(e).__name__}: {e}"
-                log(f"ERROR in {a.get('op')}: {type(e).__name__}: {e}")
+                self.log(f"ERROR in {a.get('op')}: {type(e).__name__}: {e}")
                 break
             # In the background, jobs can swap after every action. With your real mouse and keyboard
             # they only swap while one is waiting, so a click and the typing after it stay together.
@@ -886,10 +1024,12 @@ class Hands:
             return [f"Stopped by the user. Done before that: {'; '.join(done) or 'nothing'}."]
         self.pc.settle()
         text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
+        seen = self.glance()
+        text = "\n".join([text, *seen[:1]])
         if self.pc.hand_back(final=True):
             text += ("\nThe open menu has now closed, to give the user their keyboard back. Click the "
                      "menu and then the item you want in the same `do`.")
-        return [text]
+        return [text, *seen[1:]]
 
     def look(self, args):
         self.check_stop()
@@ -898,10 +1038,15 @@ class Hands:
             if self.pc.come_forward():  # give Windows a moment to draw it, or the picture is of the last one
                 time.sleep(0.2)
                 self.pc.settle()
+        size, picture = self.capture(args.get("whole"))
+        return [f"Screenshot, {size}. x and y from it work in do and show.", picture]
+
+    def capture(self, whole=False, width=SHOT_WIDTH, quality=75):
+        """A picture of the window, or the whole screen: (its size, the JPEG)."""
         if self.pc.visible() & NO_LOOK:
             raise Refused("A password app is on screen. Ask the user to close it.")
         img, left, top = self.pc.shot()
-        if not args.get("whole"):  # just the window: a smaller picture costs less to look at
+        if not whole:  # just the window: a smaller picture costs less to look at
             try:
                 l, t, r, b = self.pc.rect(self.pc.target().hwnd)
             except Refused:
@@ -910,14 +1055,12 @@ class Hands:
             r, b = min(r - left, img.width), min(b - top, img.height)
             if r - l > 100 and b - t > 100:
                 img, left, top = img.crop((l, t, r, b)), left + l, top + t
-        w = min(SHOT_WIDTH, img.width)
+        w = min(width, img.width)
         small = img.resize((w, round(img.height * w / img.width)))
         self.shot = (left, top, img.width / w)
         buf = io.BytesIO()
-        small.save(buf, "JPEG", quality=75)
-        log("look")
-        return [f"Screenshot, {small.width}x{small.height}. x and y from it work in do and show.",
-                buf.getvalue()]
+        small.save(buf, "JPEG", quality=quality)
+        return f"{small.width}x{small.height}", buf.getvalue()
 
     def show(self, args):
         self.check_stop()
@@ -943,10 +1086,10 @@ class Hands:
         try:
             return getattr(self, name)(args)
         except Refused as e:
-            log(f"REFUSED {e}")
+            self.log(f"REFUSED {e}")
             return [f"Not done: {e}"]
         except Exception as e:
-            log(f"ERROR {type(e).__name__}: {e}")
+            self.log(f"ERROR {type(e).__name__}: {e}")
             return [f"Error: {type(e).__name__}: {e}"]
 
     def pieces(self, name, args):
@@ -955,10 +1098,10 @@ class Hands:
             if name == "do":
                 return (yield from self.steps(args))
         except Refused as e:
-            log(f"REFUSED {e}")
+            self.log(f"REFUSED {e}")
             return [f"Not done: {e}"]
         except Exception as e:
-            log(f"ERROR {type(e).__name__}: {e}")
+            self.log(f"ERROR {type(e).__name__}: {e}")
             return [f"Error: {type(e).__name__}: {e}"]
         if name == "read_screen":
             return self.read(args)
@@ -1024,6 +1167,65 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+ALIKE = str.maketrans("01i|!58qv", "olllls" "bgy")  # what pixel letters get mistaken for
+
+
+def fold(text):
+    """A name with the letters that a misread picture mixes up made the same: "De1ete Wor1d" -> "deleteworld"."""
+    return re.sub(r"[\W_]", "", text.lower().replace("rn", "m").replace("vv", "w").translate(ALIKE))
+
+
+def misread(want, have):
+    """Could these words, read from a picture, be the ones asked for? At most one wrong letter, in a long word, and
+    never a different number or anything risky."""
+    if sounds_risky(want) != sounds_risky(have) or not fold(want):
+        return False
+    if fold(want) == fold(have):
+        return True
+    a, b = [fold(w) for w in want.split()], [fold(w) for w in have.split()]
+    if len(a) != len(b) or re.search(r"\d", want + have):
+        return False
+    wrong = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(wrong) == 1 and len(wrong[0][0]) > 5 and one_off(*wrong[0])
+
+
+def one_off(a, b):
+    """The same but for one letter changed, missing or extra."""
+    a, b = sorted((a, b), key=len)
+    n = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), len(a))
+    return len(b) - len(a) < 2 and a[n + (len(a) == len(b)):] == b[n + 1:]
+
+
+def sounds_risky(name):
+    """RISKY, for words read from a picture, where "Delete" may come out as "De1ete" or "Dele te"."""
+    if RISKY.search(name):
+        return True
+    words = [w.strip("!?|'\"*-") for w in re.findall(r"[^\s,.;:/()]+", name.lower())]
+    for w in words + [a + b for a, b in zip(words, words[1:])]:
+        if (w not in words or w not in RISKY_WORDS) and any(fold(w) == fold(r) or len(r) > 5 and len(fold(w)) == len(fold(r))
+                                        and one_off(fold(w), fold(r)) for r in RISKY_WORDS):
+            return True  # (spelled right, it was RISKY that let it through, like "don't allow")
+    return False
+
+
+def lines_of(lines, scale=1, left=0, top=0):
+    """Turn lines of read words, each (text, x, y, width, height), into things to click. Buttons side by side come
+    as one line, so a gap much wider than a space starts a new one."""
+    out = []
+    for words in lines:
+        run = []
+        for w in [*sorted(words, key=lambda w: w[1]), None]:
+            if run and (w is None or w[1] - run[-1][1] - run[-1][3] > 1.2 * max(i[4] for i in [*run, w])):
+                name = " ".join(i[0] for i in run)
+                if re.search(r"\w", name):
+                    out.append(Item("Words", name, rect=(
+                        round(left + run[0][1] / scale), round(top + min(i[2] for i in run) / scale),
+                        round(left + (run[-1][1] + run[-1][3]) / scale), round(top + max(i[2] + i[4] for i in run) / scale))))
+                run = []
+            run.append(w)
+    return out
+
+
 VK = {"enter": 13, "tab": 9, "space": 32, "backspace": 8, "delete": 46, "escape": 27,
       "left": 37, "up": 38, "right": 39, "down": 40, "home": 36, "end": 35, "pageup": 33,
       "pagedown": 34, "insert": 45, "+": 0xBB, "=": 0xBB, "-": 0xBD, ",": 0xBC, ".": 0xBE,
@@ -1049,6 +1251,48 @@ def parse_keys(combo):
 # =====================================================================
 # PC: the Windows calls
 # =====================================================================
+class Reader:
+    """Windows' own OCR: a picture in, and lines of (word, x, y, width, height) out."""
+
+    def __init__(self):
+        import winrt.windows.foundation.collections  # noqa: F401  (these two are needed by what it returns)
+        import winrt.windows.globalization  # noqa: F401
+        from winrt.windows.graphics.imaging import BitmapPixelFormat, SoftwareBitmap
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.storage.streams import DataWriter
+        self.engine = OcrEngine.try_create_from_user_profile_languages()
+        if not self.engine:
+            others = list(OcrEngine.available_recognizer_languages)
+            self.engine = OcrEngine.try_create_from_language(others[0]) if others else None
+        if not self.engine:
+            raise OSError("Windows has no language installed for it")
+        self.biggest = OcrEngine.max_image_dimension
+        self.bitmap = lambda data, w, h: SoftwareBitmap.create_copy_from_buffer(data, BitmapPixelFormat.RGBA8, w, h)
+        self.writer = DataWriter
+
+    def __call__(self, img):
+        data = self.writer()
+        data.write_bytes(img.convert("RGBA").tobytes())
+        job = self.engine.recognize_async(self.bitmap(data.detach_buffer(), img.width, img.height))
+        end = time.time() + 3
+        while not job.status:  # 0: still going
+            if time.time() > end:
+                job.cancel()
+                raise OSError("it took too long")
+            time.sleep(0.004)
+        lines = []
+        for line in job.get_results().lines:
+            boxes = [(w.text, w.bounding_rect) for w in line.words]
+            lines.append([(text, r.x, r.y, r.width, r.height) for text, r in boxes])
+        return lines
+
+
+def overlap(a, b):
+    """The part two boxes share, or None."""
+    l, t, r, b = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (l, t, r, b) if l < r and t < b else None
+
+
 TYPING = ("Edit", "Document", "ComboBox")
 KINDS = {50000: "Button", 50002: "CheckBox", 50003: "ComboBox", 50004: "Edit", 50005: "Link",
          50007: "ListItem", 50011: "MenuItem", 50013: "Radio", 50015: "Slider", 50016: "Spinner",
@@ -1080,6 +1324,9 @@ class PC:
             ("ShowWindow", w.BOOL, [w.HWND, ctypes.c_int]),
             ("GetWindow", w.HWND, [w.HWND, w.UINT]),
             ("GetWindowRect", w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
+            ("GetClientRect", w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
+            ("ClientToScreen", w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
+            ("GetWindowDisplayAffinity", w.BOOL, [w.HWND, ctypes.POINTER(w.DWORD)]),
             ("GetCursorPos", w.BOOL, [ctypes.POINTER(w.POINT)]),
             ("IsZoomed", w.BOOL, [w.HWND]), ("BringWindowToTop", w.BOOL, [w.HWND]),
             ("FindWindowW", w.HWND, [w.LPCWSTR, w.LPCWSTR]),
@@ -1115,6 +1362,11 @@ class PC:
         self.yours = None                         # the window you were using
         self.UIA = None
         self.apps = None
+        self.reader, self.unreadable = None, 0  # reads words in pictures: see learn_to_read
+        self.read = {}                 # what it read last: {window: (the picture's hash, the words, when to look again)}
+        self.grumbled = set()          # windows whose problem is in the log already
+        self.flat, self.failed = {}, False  # windows with nothing to list: {window: (where and what, found, until when)}
+        self.moved = 0.0               # when a window last came forward, because it takes a moment to be drawn
         self.before = {}   # the windows that were open when each of those jobs began waiting
         self.pending = {}  # what each job is waiting to see open: {job: (its app's name, or None, its browser)}
         self.job, self.taken = None, set()  # the job being done, and windows other jobs are using
@@ -1512,6 +1764,7 @@ class PC:
         if self.u.IsIconic(hwnd):
             self.u.ShowWindow(hwnd, 9)
         if self.u.GetForegroundWindow() != hwnd:
+            self.moved = time.time()
             # Windows only lets a program change focus after it has sent some input.
             self.send([self.mev(0x0001)])
             self.u.SetForegroundWindow(hwnd)
@@ -1567,14 +1820,21 @@ class PC:
             if h != hwnd and self.pid(h) == pid and (
                     self.u.GetWindow(h, 4) == hwnd or self.info(h).cls == "#32768"):
                 roots.insert(0, h)
+        game, looks = GAME.match(self.info(hwnd).cls), (self.rect(hwnd), self.info(hwnd).title)
+        flat = self.flat.pop(hwnd, None)  # asking a game what's in it is slow, and the answer is always nothing
+        if flat and len(roots) == 1 and flat[0] == looks and time.time() < flat[2]:
+            self.flat[hwnd] = flat
+            return list(flat[1])
         pages = self.wake(hwnd) if self.web(hwnd) else []
         out = self._scan(roots)
         if pages and not any(i.kind == "Document" for i in out):
             out = self._scan(roots + pages)
-        while len(out) < 5 and self.warmed[hwnd] < 4:
+        while len(out) < 5 and self.warmed[hwnd] < (0 if game else 2 if self.failed else 4):
             self.warmed[hwnd] += 1  # browsers only build their list once they've been asked
             time.sleep(0.25)
             out = self._scan(roots)
+        if len(out) < 5 and (game or self.failed) and not self.web(hwnd):
+            self.flat[hwnd] = looks, out, time.time() + (30 if game else 1.5)  # (another app may only be loading)
         return out
 
     def wake(self, hwnd):
@@ -1595,6 +1855,7 @@ class PC:
         return pages
 
     def _scan(self, roots):
+        self.failed = False
         out, had = [], set()  # a menu can be found twice: in its own window and its parent
         for h in roots:
             try:
@@ -1607,11 +1868,96 @@ class PC:
                         had.add(same)
                         out.append(it)
             except Exception as e:  # windows can vanish or freeze while being read
-                log(f"scan: {type(e).__name__}: {str(e)[:120]}")
+                self.failed = True
+                if h not in self.grumbled:  # once is enough: a game says the same every time
+                    self.grumbled.add(h)
+                    log(f"scan: {type(e).__name__}: {str(e)[:120]}")
         # The same words often appear as a button and as the text inside it.
         named = {(i.name, i.centre[1] // 30) for i in out if i.kind != "Text"}
         out = [i for i in out if i.kind != "Text" or (i.name, i.centre[1] // 30) not in named]
         return sorted(out, key=lambda i: i.kind == "Text" and len(out) > MAX_ITEMS)
+
+    # ----- reading a picture -----
+    def learn_to_read(self):
+        """Get Windows' own OCR ready. Without it, pictures just can't be read. (Only the server does this: it
+        comes with an old copy of a file that the speech model needs a newer one of.)"""
+        try:
+            self.reader = Reader()
+            from PIL import Image
+            self.reader(Image.new("RGB", (200, 60)))  # the first go is slow, so not while the user waits
+        except Exception as e:
+            self.reader = None
+            log(f"can't read words in pictures: {type(e).__name__}: {str(e)[:120]}")
+
+    def client(self, hwnd):
+        """The inside of a window, without its title bar and see-through edges."""
+        r, p = self.w.RECT(), self.w.POINT(0, 0)
+        if not self.u.GetClientRect(hwnd, self.c.byref(r)) or not self.u.ClientToScreen(hwnd, self.c.byref(p)):
+            return 0, 0, 0, 0
+        box = p.x, p.y, p.x + r.right, p.y + r.bottom
+        return overlap(box, self.s.box) or (0, 0, 0, 0) if self.s.box else box
+
+    def over(self, hwnd):
+        """The parts of a window's inside that other windows cover."""
+        mine, ours, found = self.client(hwnd), self.ours(), []
+
+        @self.enum
+        def each(h, _):
+            if h == hwnd:
+                return False  # the rest are behind it
+            if not self.u.IsWindowVisible(h) or self.u.IsIconic(h) or self.u.GetWindowLongW(h, -20) & 0x20:
+                return True  # (0x20: a see-through drawing over everything, like a frame counter)
+            cloaked, hidden = self.w.DWORD(), self.w.DWORD()
+            self.dwm.DwmGetWindowAttribute(h, 14, self.c.byref(cloaked), 4)
+            self.u.GetWindowDisplayAffinity(h, self.c.byref(hidden))
+            part = overlap(mine, self.rect(h))
+            if part and not cloaked.value and not (hidden.value == 0x11 and self.pid(h) in ours):
+                found.append(part)  # (our own pop-up isn't in pictures, and moves out of the way of clicks)
+            return True
+        self.u.EnumWindows(each, 0)
+        return found
+
+    def buried(self, hwnd):
+        """Is a good part of this window behind another job's? (If it's one of yours, leave it where you put it.)"""
+        if self.u.GetForegroundWindow() not in self.taken:
+            return False
+        l, t, r, b = self.client(hwnd)
+        return sum((p[2] - p[0]) * (p[3] - p[1]) for p in self.over(hwnd)) > 0.1 * (r - l) * (b - t)
+
+    def words(self, hwnd, fresh=True):
+        """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
+        tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
+        import hashlib
+        from PIL import Image, ImageDraw
+        was = self.read.get(hwnd)
+        if was and not fresh and time.time() < was[2]:
+            return list(was[1])
+        time.sleep(min(0.2, max(0, self.moved + 0.2 - time.time())))  # or it could be a picture of the window before
+        start = time.time()
+        try:
+            l, t, r, b = self.client(hwnd)
+            if r - l < 40 or b - t < 40:
+                return []
+            img = self._grab({"left": l, "top": t, "width": r - l, "height": b - t})
+            for p in self.over(hwnd):  # never read another window
+                ImageDraw.Draw(img).rectangle((p[0] - l, p[1] - t, p[2] - l, p[3] - t), fill="black")
+            mark = hashlib.blake2b(img.tobytes()).digest(), l, t
+            if was and was[0] == mark:
+                found = was[1]
+            else:  # small letters read better bigger
+                k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
+                size = max(1, int(img.width * k)), max(1, int(img.height * k))
+                found = lines_of(self.reader(img.resize(size, Image.BICUBIC)), k, l, t)
+        except Exception as e:
+            self.unreadable += 1
+            log(f"reading a picture: {type(e).__name__}: {str(e)[:120]}")
+            if self.unreadable > 2:  # it isn't going to work
+                self.reader = None
+            return None
+        self.unreadable, now = 0, time.time()
+        self.read = {h: v for h, v in self.read.items() if self.u.IsWindow(h)}
+        self.read[hwnd] = mark, found, now + max(0.4, 2 * (now - start))
+        return list(found)
 
     def again(self, it):
         """The same thing as it is right now, if it hasn't changed and nothing covers it."""
@@ -1692,7 +2038,7 @@ class PC:
             time.sleep(0.04)
 
     # ----- acting -----
-    def mouse(self, x, y, button, double, slow, check):
+    def mouse(self, x, y, button, double, slow, check, hold=0):
         left, top = self.u.GetSystemMetrics(76), self.u.GetSystemMetrics(77)
         w, h = self.u.GetSystemMetrics(78), self.u.GetSystemMetrics(79)
 
@@ -1709,10 +2055,15 @@ class PC:
                 move(p.x + (x - p.x) * i / 20, p.y + (y - p.y) * i / 20)
                 time.sleep(0.015)
         move(x, y)
-        time.sleep(0.02)
+        time.sleep(0.02 + hold)
         down, up = (0x0008, 0x0010) if button == "right" else (0x0002, 0x0004)
         for _ in range(2 if double else 1):
-            self.send([self.mev(down), self.mev(up)])
+            if hold:
+                self.send([self.mev(down)])
+                time.sleep(hold)
+                self.send([self.mev(up)])
+            else:
+                self.send([self.mev(down), self.mev(up)])
             time.sleep(0.03)
 
     def type(self, text):
@@ -1807,9 +2158,9 @@ class PC:
                 log(f"{act}: {type(e).__name__}: {str(e)[:80]}")
         return False
 
-    def click(self, it, x, y, button, double, hwnd, real, check):
+    def click(self, it, x, y, button, double, hwnd, real, check, hold=0):
         if not self.s.apart:
-            return self.mouse(x, y, button, double, settings().get("mouse") == "slow", check)
+            return self.mouse(x, y, button, double, settings().get("mouse") == "slow", check, hold)
         under = None
         el, kind = (it.el, it.kind) if it else (None, "")
         if el is None:  # clicked by position: find out what's there
@@ -1818,7 +2169,7 @@ class PC:
         self.caret, self.caret_hwnd = (el if kind in TYPING else None), hwnd
         self.on = it or (under if it is None and el is not None else None)
         if real:
-            return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check))
+            return self.borrow(hwnd, lambda: self.mouse(x, y, button, double, False, check, hold))
         if button == "left" and el is not None and kind != "Text" and self.poke(el, kind, double):
             return None
         if kind == "MenuItem" and not self.web(hwnd):  # older menus only open with the real mouse
@@ -1829,8 +2180,10 @@ class PC:
         at = self.pack(p.x, p.y)
         down, up, held = (0x204, 0x205, 2) if button == "right" else (0x201, 0x202, 1)
         self.u.PostMessageW(target, 0x200, 0, at)
+        time.sleep(hold)
         for n in range(2 if double else 1):
             self.u.PostMessageW(target, down + 2 if n else down, held, at)
+            time.sleep(hold)
             self.u.PostMessageW(target, up, 0, at)
         time.sleep(0.05)
         return None
@@ -2023,6 +2376,7 @@ class PC:
 
     def raise_quietly(self, hwnd):
         """Put a window on top of Claude's screen without giving it the focus."""
+        self.moved = time.time()
         if self.u.IsIconic(hwnd):
             self.u.ShowWindow(hwnd, 4)
         for z in (-1, -2):  # to the top, then back to being a normal window
@@ -2335,6 +2689,126 @@ def instant(said, apps):
     if m and len(m[1].split()) < 7 and not GENERIC.match(m[1]):
         return {"op": "click", "name": m[1]}, False
     return None
+
+
+# Is it more than one thing? `several()` decides, so a message can ask Claude for do_together. It only counts what's
+# surely separate: "open Spotify and play jazz" is one thing, and a wrong hint is worse than a missing one.
+BROWSING = {"browser", "web browser", "chrome", "edge", "firefox", "brave", "opera", "opera gx", "vivaldi", "google"}
+STORES = {"steam", "epic games", "xbox", "minecraft launcher", "roblox launcher", "battle.net"}  # games start from these
+GAMES = {"minecraft", "roblox", "fortnite", "valorant", "rocket league", "terraria", "among us", "geometry dash", "sims"}
+CHATS = {"email", "messages", "mail", "teams", "slack", "zoom"} | {
+    n.lower().removesuffix(" (website)") for k in ("email", "messages") for n in APP_KINDS[k][1]}
+PLAYERS = {"music", "videos", "youtube", "youtube music", "twitch", "disney plus", "prime video"} | {
+    n.lower().removesuffix(" (website)") for k in ("music", "videos") for n in APP_KINDS[k][1]}
+QUIET = GAMES | CHATS | {"notes", "writing", "calculator", "paint", "excel", "powerpoint", "clock", "calendar", "photos",
+                         "camera"} | {n.lower().removesuffix(" (website)") for k in ("notes", "writing") for n in APP_KINDS[k][1]}
+WEBSITES = {n.lower().removesuffix(" (website)") for n in SITES} | {
+    "bbc", "amazon", "ebay", "reddit", "wikipedia", "chatgpt", "facebook", "instagram", "tiktok", "twitter"}
+KNOWN = BROWSING | STORES | GAMES | CHATS | PLAYERS | QUIET | WEBSITES | {
+    "file explorer", "settings", "google maps", "google drive", "google calendar", "visual studio code", "vs code", "obs"}
+MEDIA_WORDS = re.compile(r"\b(videos?|music|songs?|playlists?|albums?|tracks?|podcasts?|radio|movies?|films?|episodes?|trailers?|"
+                         r"streams?|jazz|lo-?fi|rock|pop|rap|hip hop|classical)\b")
+TOPICS = re.compile(r"\b(weather|forecast|rain(ing)?|temperature|news|headlines|scores?|football|traffic|time in)\b")
+# Words that point back at the step before, so it's all one job.
+REFERS = re.compile(r"\bit\b(?!(['’]s| is| will)\b)|\b(them|there|these|those|him|her|his|their|its|ones?|results?)\b(?! (drive|note))|"
+                    r"\bthat\W*$|\bthe (same|first|second|third|last|top|next)\b|\bthe \w+est\W*$")
+VAGUE = re.compile(r"^(the|a|an|some|any)? ?(\w+est |new )?(videos?|songs?|results?|links?|pages?)$")  # "play a video"
+IN_ORDER = re.compile(r"\b(one at a time|one by one|one after the other|if|unless|until|when|(?<!at )once|whenever|before)\b")
+TOGETHER = re.compile(r"\b(at the same time|simultaneously|in parallel|meanwhile)\b")
+LEAD_IN = re.compile(r"^\W*((um|uh|er|okay|ok|hey|hi|so|now|please|claude|just|and|then|also|plus|to|maybe|first|next|finally|"
+                     r"after that|at the same time|meanwhile|(can|could|would|will) you|i('d| would)? (want|need|like)( you)?|i wanna|"
+                     r"let['’]?s|go ahead)\b\W*)+")
+LEAD_OUT = re.compile(r"(\W+(please|for me|too|as well|also|at the same time|simultaneously|in parallel|in the background|"
+                      r"right now|now|thanks|thank you|claude))+\W*$")
+ASKED = [(kind, re.compile(how)) for kind, how in (
+    ("timer", r"(?:set|start|create|make|add) (?:an?|the|my)? ?(?:[\w-]+ ){0,3}(?:timer|alarm|reminder|countdown)\b(.*)|remind me\b(.*)"),
+    ("send", r"(?:e-?mail|message|text|send (?:an?|the) (?:\w+ )?(?:e-?mail|message|text)(?: to)?|reply to) (.+)"),
+    ("look", r"(?:google|look up|look for|search(?: up)?(?: (?:online|google|the web|the internet))?(?: for)?|find(?: me| out)?|"
+             r"check|show me|tell me) (.+)"),
+    ("play", r"(?:play|start playing|put on|stick on|watch|listen to) (.+)|put (.+ on\b.*)"),
+    ("open", r"(?:open(?: up)?|launch|load(?: up)?|start(?: up)?|boot(?: up)?|fire up|bring up|pull up|get|run|go to|go on|"
+             r"switch to) (.+)"),
+    ("write", r"(?:type|write|say|tell|ask|dictate|note|draw|make a note)\b(.*)"))]
+
+
+def several(said, apps=()):
+    """Does this ask for two or more separate things, which could be done at the same time?"""
+    said = re.sub(r"\b(mrs?|ms|dr|st)\.", r"\1", re.sub(r"\s+", " ", said).strip().lower())
+    said = re.sub(r"\b(check|see|find out|tell me) (if|when)\b", r"\1 whether", said)
+    if IN_ORDER.search(said):
+        return False
+    known = KNOWN | {a.lower() for a in apps if len(a) > 2}
+    names = re.compile(r"(?<![\w'’])(" + "|".join(map(re.escape, sorted(known, key=len, reverse=True))) + r")(?![\w'’])")
+
+    def app(what):  # "my minecraft in a singleplayer world" -> "minecraft"
+        what = re.sub(r"^((the|my|a|an|some) )+", "", what)
+        m = names.match(what)
+        rest = m and what[m.end():].strip()
+        return m[1] if m and re.match(r"$|(app|game|website|launcher|in|on|with|for|to|at|into|using|going|up|running|so)\b", rest) else ""
+
+    def separate(kind, what, clause, before, last):
+        """Is this another thing, or the next step of the one before?"""
+        prior, it = set(names.findall(before)), app(what)
+        if not it and REFERS.search(" ".join(what.split()[:3]) if kind == "send" else what):
+            return False
+        quiet = bool(prior) and prior <= QUIET  # nothing to play or look up in there
+        if kind == "timer":
+            return not prior & {"clock", "calendar"}
+        if kind == "send":
+            return last != "look" and not prior & (CHATS | BROWSING)
+        if kind == "look":
+            web = re.match(r"google|look up|search", clause)
+            if TOPICS.search(what):
+                return not prior & BROWSING
+            if prior:
+                return quiet and not prior & CHATS and bool(re.match(r"google|look up|search (up|online|google|the)", clause)
+                                                            or MEDIA_WORDS.search(what))
+            if last == "open":  # something it doesn't know: this could be a search in there
+                return bool(re.match("google|look up", clause))
+            return bool(it) if clause.startswith("check") else last != "look" or bool(web or TOPICS.search(before))
+        if it and it not in APP_KINDS:
+            if it in GAMES and prior & (STORES if kind == "open" or clause.startswith("play") else STORES | PLAYERS):
+                return False
+            return not any(it in p for p in prior) and not (it in WEBSITES and prior & BROWSING)
+        if it and kind == "open":
+            return it not in prior and not prior & {n.lower().removesuffix(" (website)") for n in APP_KINDS[it][1]}
+        if VAGUE.match(what) and prior and not quiet or VAGUE.match(what) and last == "look":
+            return False
+        return bool(MEDIA_WORDS.search(what) or re.match("watch|listen", clause)) and (quiet or not prior)
+
+    found, starts, before, last, listing = 0, 0, "", "", False
+    for sentence in re.split(r"[.?!;:]+(?:\s+|$)", said):
+        words_of_theirs = False  # what comes after "tell Sam..." may be part of the message
+        # Speech often has no commas either, so a doing word that can't be part of the last thing starts a new one.
+        sentence = re.sub(r"(?<![\w'’])(?!(?:to|how|i|you|we|not|don['’]t|can['’]t|and|then|also|the|an?|my|up|on|in|with|from|"
+                          r"open|launch|load|start|search|use|get|play|install|that|which|of|about|called|for|type|write|say)\s)([\w'’]+) "
+                          r"(?=(?:open|launch|load up|look up|put on|play|google(?! (?:docs|chrome|maps|drive|play|sheets|slides|"
+                          r"keep|photos|calendar))) )", r"\1 , ", sentence)
+        joint = ""
+        for clause in re.split(r"(\s*,\s*|\s+(?:and|then|also|plus|while|meanwhile|as well as|after that|&)\b,?\s*)", sentence):
+            if re.fullmatch(r"\s*(,|and|then|also|plus|while|meanwhile|as well as|after that|&),?\s*", clause):
+                joint += clause
+                continue
+            clause = LEAD_OUT.sub("", LEAD_IN.sub("", clause)).strip()
+            if not clause:
+                continue
+            sure, joint = bool(re.search(r"then|also|,", joint)), ""
+            if re.match(r"(don['’]?t|do not|never)\b", clause):
+                continue
+            kind, what = next(((k, " ".join(filter(None, m.groups())).strip()) for k, how in ASKED if (m := how.match(clause))), ("", ""))
+            if words_of_theirs and not (sure and kind == "open" and app(what)):
+                continue
+            if not kind and listing and (app(clause) == re.sub(r"^((the|my) )+", "", clause) or names.search(
+                    before) and re.match(r"(the|a|an|some|my) .", clause) and MEDIA_WORDS.search(clause)):
+                kind, what = "open", clause  # "open Notepad and Spotify"
+            if kind and kind != "write":
+                starts += 1
+                if not found or separate(kind, what, clause, before, last):
+                    found, before = found + 1, ""
+                last = kind
+            before, listing = before + " " + clause, kind in ("open", "play")
+            words_of_theirs = kind == "write" or kind == "send" and len(what.split()) > 2
+    return found > 1 or starts > 1 and bool(TOGETHER.search(said))
 
 
 def my_apps_text():
@@ -3301,7 +3775,10 @@ class Bar:
                     pc.u.GetCursorPos(pc.c.byref(spot))
                     pointing = " (pointing)" if self._notice(spots) else ""
                     try:
-                        type_into_claude(pc, ASK + did + text + pointing, lambda: number == self.send_no)
+                        more = AGENTS if several(text, pc.apps or ()) else ""
+                        if more:
+                            log("more than one thing, so asked Claude for agents")
+                        type_into_claude(pc, ASK + did + more + text + pointing, lambda: number == self.send_no)
                     finally:
                         pc.mouse(spot.x, spot.y, "none", False, False, None)
                         if was and pc.u.IsWindow(was):
@@ -3749,6 +4226,7 @@ class Server:
             assert ImageChops and ImageStat
             Image.init()
             self.hands = Hands(PC(self.s), self.s)
+            self.hands.pc.learn_to_read()
             threading.Thread(target=self.hands.pc.load_apps, daemon=True).start()
 
     def halt(self, why):
@@ -3847,12 +4325,22 @@ class Server:
         keyboard.Listener(win32_event_filter=on_key).start()
 
     def call(self, name, args):
+        log(self.called(name, args))
         if name == "do_together":
             return self.together(args.get("jobs") or [])
         job = self.job_name(args)
         if job:
             return self.run_job(job, name, args)
         return self.pool.submit(self._call, self._work, name, args).result()
+
+    @classmethod
+    def called(cls, name, args):
+        """Which tool this is, for problem reports: "3 agents: video, minecraft". Never what's being typed."""
+        if name == "do_together":
+            jobs = args.get("jobs") or []
+            return f"do_together, {len(jobs)} agents: {', '.join(cls.job_name(j) or 'no name' for j in jobs)}"
+        job, steps = cls.job_name(args), len(args.get("actions") or [])
+        return f"{job + ': ' if job else ''}{name}" + (f", {steps} step{'s' * (steps != 1)}" if name == "do" else "")
 
     @staticmethod
     def job_name(args):
@@ -3873,7 +4361,8 @@ class Server:
         outs = []
         for n, f in going.items():
             if f.done():
-                outs.append(f"Job {n}: {f.result()[0]}")
+                text, *picture = f.result()
+                outs += [f"Job {n}: {text}", *picture]
             else:
                 self.left[n] = f
                 outs.append(f"Job {n}: still going. Carry on with the others, then use read_screen or do with this "
@@ -3900,7 +4389,8 @@ class Server:
                 over, out = self.pool.submit(self._call, self._piece, hands, pieces, started).result()
                 if over:
                     if before:  # it had to finish first, so this doesn't wait
-                        out = ["Before this: " + before.result()[0].split("\n<screen>")[0] + "\nNow: " + out[0], *out[1:]]
+                        text, *picture = before.result()
+                        out = ["Before this: " + text.split("\n<screen>")[0] + "\nNow: " + out[0], *(out[1:] or picture)]
                     return out
                 started = True
                 time.sleep(0.05 if out else 0)  # out: it's only waiting for something
@@ -4083,7 +4573,7 @@ def serve():
         names: Optional[list[str]] = Field(None, description="click: several things to click, in order, in "
                                            f"one go. Up to {MAX_RUN}")
         id: Optional[int] = Field(None, description="click or type: number from the screen list")
-        x: Optional[float] = Field(None, description="click: position from look")
+        x: Optional[float] = Field(None, description="click: position in the last picture you were given")
         y: Optional[float] = None
         text: Optional[str] = Field(None, description="type: what to type")
         clear: Optional[bool] = Field(None, description="type: replace what's there")
@@ -4133,13 +4623,13 @@ def serve():
         """Hands: control the user's Windows PC. Use this, not built-in computer use. Do one or more
         things in order, then get back what changed on screen. Put every step you can predict into
         one call, for example open an app, click by name, type, press a key. Stops at the first problem.
-        For a list of separate things, use do_together instead."""
+        Only for one thing: if the user asked for two or more separate things, call do_together instead."""
         return await run("do", {"actions": [a.model_dump(exclude_none=True) for a in actions], "job": job})
 
     @mcp.tool(structured_output=False)
     async def do_together(jobs: list[Track]):
-        """The default when the user asks for two or more separate things: do up to 5 at the same time,
-        one job for each, each in its own window. Start each new job with open or url. Carry on with one
+        """Agents. Call this first whenever the user asks for two or more separate things (a video and a game, music
+        and an email): do up to 5 at the same time, one job for each, each in its own window. Start each new job with open or url. Carry on with one
         later by passing its name as `job` to the other tools. Things that depend on each other, or share
         a window, belong in one job."""
         return await run("do_together", {"jobs": [j.model_dump(exclude_none=True) for j in jobs]})
@@ -5036,7 +5526,7 @@ class App(Pane):
 
     def report(self):
         try:
-            lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]
+            lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-120:]
         except OSError:
             lines = ["(no log yet)"]
         self.root.clipboard_clear()
