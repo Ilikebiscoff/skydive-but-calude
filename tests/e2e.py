@@ -140,7 +140,7 @@ async def main():
             for a_ in ([{'op':'click','name':'essay.docx'},{'op':'key','keys':'delete'}],[{'op':'click','name':'essay.docx'},{'op':'type','text':'','clear':True}]):
                 job=asyncio.create_task(no3()); tx,_,_=await do(*a_); outs.append((await job,tx[:220]))
             ok('deleting files always asks',all(o[0] and 'declined' in o[1] for o in outs) and (fold/'essay.docx').exists(),outs)
-            [u.PostMessageW(x,0x10,0,0) for x in pc.all() if pc.info(x).title.startswith('del_test')]; h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(1.5); pc.focus(me); await asyncio.sleep(.5); report(0)
+            [u.PostMessageW(x,0x10,0,0) for x in pc.all() if pc.info(x).title.startswith('del_test')]; h.save_settings(screens=[[0,0,512,768],[512,0,1024,768]],screen=2); await asyncio.sleep(1.5); pc.focus(me); pc.mouse(200,200,'none',False,False,None); await asyncio.sleep(.5); report(0)
             tx,d,_=await do({'op':'scroll','direction':'down','amount':30}); print('  scroll:',report(0),tx[:300]); shot('scrolled.png')
             async def no2():
                 e=time.time()+20
@@ -151,13 +151,13 @@ async def main():
             await asyncio.sleep(.4); r_=await reads('sums','note','web'); ok('apart: three jobs at once',"'14'" in r_['sums'] and "'jobs note'" in r_['note'] and 'hi Ann' in r_['web'],{k:v[:260] for k,v in r_.items()}); ok('apart: jobs leave your window alone',mine.read_text()=='0123456789'*4 and u.GetForegroundWindow()==me,pc.info(u.GetForegroundWindow()))
             cur=lambda n: u.FindWindowW(None,f'Hands cursor: {n}'); report(0)  # each job's own cursor
             job=asyncio.create_task(call('do_together',{'jobs':[{'job':'sums','actions':[{'op':'click','name':'7'},{'op':'wait','seconds':3}]},{'job':'note','actions':[{'op':'type','text':'!'},{'op':'wait','seconds':3}]}]})); await asyncio.sleep(2)
-            cs=[cur('sums'),cur('note')]; tips=[(pc.rect(x)[0]+3,pc.rect(x)[1]+3) for x in cs if x]; seven=next((i for i in pc.scan(next(x for x in pc.all() if 'calc' in pc.info(x).exe)) if i.name=='7'),None)
+            cs=[cur('sums'),cur('note')]; tips=[(pc.rect(x)[0]+3,pc.rect(x)[1]+3) for x in cs if x]; seven=next((i for i in pc.scan(next(x for x in pc.all() if 'calc' in pc.info(x).exe)) if i.name=='7' and i.kind=='Button'),None)
             aff=[]
             for x in cs: v=ctypes.c_uint(); u.GetWindowDisplayAffinity(ctypes.c_void_p(x),ctypes.byref(v)); aff.append(v.value)
             ok('cursors: one for each job, on the thing it clicked',all(cs) and all(u.IsWindowVisible(x) for x in cs) and seven and abs(tips[0][0]-seven.centre[0])<12 and abs(tips[0][1]-seven.centre[1])<12 and tips[0]!=tips[1],(tips,seven and seven.centre))
             under=[pc.at(*t) for t in tips]; ok('cursors: click straight through, and hidden from Claude',all(i and i.exe!='self' for i in under) and aff==[0x11,0x11],([i and (i.exe,i.name) for i in under],aff))
             await job; st=sum(v for k,v in seen.items() if k!='mine'); ok('cursors: never take your focus or mouse',st==0 and moved[0]==0 and u.GetForegroundWindow()==me,report(0))
-            h.post(h.CONTROL,'stop'); await asyncio.sleep(.6); ok('cursors: gone when you press Stop',not cur('sums') and not cur('note')); h.post(h.CONTROL,'go'); await asyncio.sleep(.3)
+            h.post(h.CONTROL,'stop'); await asyncio.sleep(.6); ok('cursors: gone when you press Stop',not cur('sums') and not cur('note')); told=[(await call('do',{'job':j,'actions':[{'op':'wait','seconds':0}]}))[0] for j in ('sums','note','web')]; ok('cursors: every job was told about the stop',all('topped' in x for x in told),told); h.post(h.CONTROL,'go'); await asyncio.sleep(.3)
             for n in range(3):  # five at once, over and over
                 kill=[x for x in pc.all() if pc.rect(x)[0]>=500 and pc.info(x).exe in ('notepad.exe','win32calc.exe')]; [subprocess.run(['taskkill','/f','/pid',str(pc.pid(x))],capture_output=True) for x in kill]; await asyncio.sleep(1)
                 tx,d,_=await call('do_together',{'jobs':[{'job':f'n{i}','actions':note(f'round {n} note {i}')+[{'op':'type','text':f' end {i}'}]} for i in range(4)]+[{'job':'sums','actions':sums(str(n+5),'8')}]}); r_=await reads('n0','n1','n2','n3','sums')
