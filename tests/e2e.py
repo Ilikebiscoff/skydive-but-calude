@@ -114,7 +114,7 @@ async def main():
                 go=asyncio.create_task(call('do',{'job':'two','actions':[{'op':'click','name':"Don't Save"},{'op':'wait','seconds':.5}]})); end=time.time()+15
                 while not pc.question() and not go.done() and time.time()<end: await asyncio.sleep(.05)
                 box=pc.question(); u.PostMessageW(box or 0,0x111,6 if yes else 7,0); return bool(box),(await go)[0]
-            up,tx=await lose(False); tx2,_,_=await call('read',{'job':'two'}); ok("jobs: Don't Save asks first, and No keeps your work",up and "Don't Save" in tx2,(up,tx[:200],tx2[:300]))
+            up,tx=await lose(False); tx2,_,_=await call('read_screen',{'job':'two'}); ok("jobs: Don't Save asks first, and No keeps your work",up and "Don't Save" in tx2,(up,tx[:200],tx2[:300]))
             up,tx=await lose(True); tx2,_,_=await call('do',{'job':'two','actions':[{'op':'type','text':'WRONG'}]}); r_=await reads('one'); ok("jobs: a closed window never spills into another job's",'has closed' in tx2 and 'WRONG' not in r_['one'],(tx[:150],tx2[:200]))
             tx,_,_=await call('do_together',{'jobs':[{'job':'cmd','actions':[{'op':'open','name':'command prompt'},{'op':'type','text':'dir'}]},{'job':'one','actions':[{'op':'type','text':' still fine'}]}]}); r_=await reads('one'); ok('jobs: terminal still blocked, the other job carries on','is blocked' in tx and 'still fine' in r_['one'],tx[:300])
             [u.PostMessageW(x,0x10,0,0) for x in pc.all() if 'command prompt' in pc.info(x).title.lower()]; await asyncio.sleep(1); tx,_,_=await call('do',{'job':'two','actions':note('again')})
