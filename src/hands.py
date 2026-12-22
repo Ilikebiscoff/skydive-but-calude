@@ -433,6 +433,7 @@ class Hands:
         self.items, self.lines, self.hwnd = {}, {}, None
         self.dirty = True
         self.shot = None  # (left, top, scale, width, height)
+        self.pictured = None  # the window that was a picture of, unless it was the whole screen
         self.more, self.seen = 0, None
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
@@ -704,6 +705,9 @@ class Hands:
             left, top, scale, w, h = self.shot
             if not (0 <= a["x"] <= w and 0 <= a["y"] <= h):
                 raise Refused(f"That's outside the last picture, which was {w}x{h}.")
+            now = self.pc.target().hwnd
+            if self.pictured not in (None, now) and not self.pc.belongs(now, self.pictured):
+                raise Refused("The last picture was of a different window, so x and y don't fit this one. Use the new picture.")
             return None, (round(left + a["x"] * scale), round(top + a["y"] * scale))
         raise Refused("Say what to click: an id, a name, or x and y.")
 
@@ -1029,6 +1033,8 @@ class Hands:
             raise Refused("Running commands is blocked. Use open for apps.")
         if "\n" in text and f and f.kind not in TYPING:
             raise Refused("No text box is selected. Click one first.")
+        if win.cls == "#32770" and not (f and f.kind in TYPING):  # letters press buttons there, like N for "Don't Save"
+            raise Refused("Nothing was typed: a box with a question is open, and it has no text box selected. Answer it first.")
         if not f and self.s.apart:  # nothing clicked yet: it will use the window's only box, if there's one
             boxes = [i for i in self.pc.scan(win.hwnd) if i.kind in ("Edit", "Document") and not i.password]
             f = boxes[0] if len(boxes) == 1 else None
@@ -1226,15 +1232,18 @@ class Hands:
         img, left, top = self.pc.shot()
         for l, t, r, b in hide:
             img.paste((0, 0, 0), (max(l - left, 0), max(t - top, 0), max(r - left, 0), max(b - top, 0)))
+        self.pictured = None
         if not whole:  # just the window: a smaller picture costs less to look at
             try:
-                l, t, r, b = self.pc.rect(self.pc.target().hwnd)
+                hwnd = self.pc.target().hwnd
+                l, t, r, b = self.pc.rect(hwnd)
             except Refused:
                 l = t = r = b = 0  # nothing open
             l, t = max(l - left, 0), max(t - top, 0)
             r, b = min(r - left, img.width), min(b - top, img.height)
             if r - l > 100 and b - t > 100:
                 img, left, top = img.crop((l, t, r, b)), left + l, top + t
+                self.pictured = hwnd
         w = min(SHOT_WIDTH, img.width)
         small = img.resize((w, round(img.height * w / img.width)))
         self.shot = (left, top, img.width / w, small.width, small.height)
