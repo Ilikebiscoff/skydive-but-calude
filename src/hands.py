@@ -434,6 +434,7 @@ class Hands:
         self.dirty = True
         self.shot = None  # (left, top, scale, width, height)
         self.pictured = None  # the window that was a picture of, unless it was the whole screen
+        self.pressed = 0  # when the last click or key was
         self.more, self.seen = 0, None
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
@@ -926,6 +927,8 @@ class Hands:
         if not isinstance(done, str):  # something slow to open: the other jobs can carry on meanwhile
             done = yield from self.minding(done)
         self.dirty = True
+        if op in ("click", "key"):
+            self.pressed = time.time()
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
@@ -1024,6 +1027,8 @@ class Hands:
             where["real"] = a.get("real")
             self.op_click(where)
             time.sleep(0.05)
+        else:  # Ctrl+N, say, can open a question a moment later, and the words would go into that
+            time.sleep(min(0.3, max(0, self.pressed + 0.3 - time.time())))
         win, f = self.pc.front(), self.pc.focused()
         self.guard(win.exe, win.title)
         if self.secret(f, win):
@@ -1033,6 +1038,8 @@ class Hands:
             raise Refused("Running commands is blocked. Use open for apps.")
         if "\n" in text and f and f.kind not in TYPING:
             raise Refused("No text box is selected. Click one first.")
+        if win.cls == "#32770" and not (f and f.kind in TYPING):  # letters press buttons there, like N for "Don't Save"
+            raise Refused("Nothing was typed: a box with a question is open, and it has no text box selected. Answer it first.")
         if not f and self.s.apart:  # nothing clicked yet: it will use the window's only box, if there's one
             boxes = [i for i in self.pc.scan(win.hwnd) if i.kind in ("Edit", "Document") and not i.password]
             f = boxes[0] if len(boxes) == 1 else None
