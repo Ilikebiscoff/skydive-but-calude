@@ -80,7 +80,6 @@ KEEP_UP = 4                  # seconds do_together waits for the rest once the f
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
-SECRET = re.compile(r"password|passcode|passphrase")
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
 
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe",
@@ -1264,14 +1263,19 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
-ALIKE = str.maketrans("01i|!58qv", "olllls" "bgy")  # what pixel letters get mistaken for
+ALIKE = str.maketrans("01i|!58qvw", "olllls" "bgyu")  # what pixel letters get mistaken for
+PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d"), ("fi", "a")  # one blocky letter read as two
 
 
 def fold(text):
     """A name with the letters that a misread picture mixes up made the same: "De1ete Wor1d" -> "deleteworld"."""
-    return re.sub(r"[\W_]", "", text.lower().replace("rn", "m").replace("vv", "w").translate(ALIKE))
+    text = text.lower()
+    for two, one in PAIRS:
+        text = text.replace(two, one)
+    return re.sub(r"[\W_]", "", text.translate(ALIKE))
 
 
+SECRET = re.compile("|".join(map(fold, ("password", "passcode", "passphrase"))))  # to look for in folded words
 GENERIC_WORDS = {fold(w) for w in "yes ok okay continue confirm next".split()}
 SHORT_RISKY = [fold(w) for w in "erase buy pay transfer allow authorise authorize install".split()]
 LONG_RISKY = [fold(w) for w in "delete purchase checkout subscribe uninstall".split()]
@@ -1329,11 +1333,23 @@ def sounds_risky(name):
     return False
 
 
+def beside(a, b):
+    """Is one read word straight after another, a space apart, and in letters of about the same size?"""
+    level = min(a[2] + a[4], b[2] + b[4]) - max(a[2], b[2])
+    return (-0.3 < (b[1] - a[1] - a[3]) / max(a[4], b[4]) <= 1 and level > 0.6 * max(a[4], b[4]))
+
+
 def lines_of(lines, scale=1, left=0, top=0):
     """Turn lines of read words, each (text, x, y, width, height), into things to click. Buttons side by side come
-    as one line, so a gap much wider than a space starts a new one."""
-    out = []
-    for words in lines:
+    as one line, so a gap much wider than a space starts a new one. And one button can come as two lines."""
+    out, rows = [], []
+    for words in sorted((list(line) for line in lines if line), key=lambda line: min(w[1] for w in line)):
+        row = next((r for r in rows if beside(max(r, key=lambda w: w[1] + w[3]), min(words, key=lambda w: w[1]))), None)
+        if row:
+            row += words
+        else:
+            rows.append(words)
+    for words in sorted(rows, key=lambda r: min(w[2] for w in r)):
         run = []
         for w in [*sorted(words, key=lambda w: w[1]), None]:
             if run and (w is None or w[1] - run[-1][1] - run[-1][3] > 1.2 * max(i[4] for i in [*run, w])):
