@@ -671,6 +671,8 @@ H,p=app_(start=('Play','x')); after(H,p,_5=('Worlds','Back','New world')); t,out
 H,p=app_(start=('Play','x')); after(H,p,_5=('Worlds','Play','New')); t,out=timed(H,P,W_(6),P); assert t<1.8 and p.ev==['Play','Play'],(t,p.ev)   # the next thing to click has the same name as the last: it waits for the new screen
 H,p=app_(start=('Play','x')); t,out=timed(H,P,W_(2)); assert t>=2,t                                        # nothing changed: the whole pause
 H,p=app_(start=('Play','x')); after(H,p,_1=('Loading 5%','b','c')); t,out=timed(H,P,W_(3)); assert t>=3,t   # still loading: the same
+H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','Zoom 100%','c')); t,out=timed(H,P,W_(6)); assert t<2.4,t   # that's only the zoom
+H,p=app_(start=('Play','x')); after(H,p,_1=('Got 5%','b','c'),_8=('Got 30%','b','c'),_15=('Got 70%','b','c'),_22=('Got 99%','b','c')); t,out=timed(H,P,W_(6)); assert 2.9<t<4.5,t   # and that's going up
 H,p=app_(start=('Play','x')); after(H,p,_1=('A','b','c'),_7=('D','e','f'),_14=('G','h','i'),_21=('J','k','l')); t,out=timed(H,P,W_(6)); assert t>3,t   # still changing
 H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); t,out=timed(H,P,W_(2.5,exact=True)); assert t>=2.5,t   # they asked for a delay
 H,p=app_(start=('Play','x')); after(H,p,_1=('Worlds','b','c')); do(H,P); time.sleep(.3); H.describe(True); t,out=timed(H,W_(2)); assert t>=2,t   # Claude has seen this screen, and still wants to wait

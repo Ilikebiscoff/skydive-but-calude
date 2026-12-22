@@ -81,7 +81,7 @@ SHARE = 8                    # seconds one agent can hold Claude up while anothe
 KEEP_UP = 4                  # seconds do_together waits for the rest once the first job is done
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
 BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting|saving|buffering|installing|updating|"
-                  r"downloading|launching|please wait|just a moment)\b|\d ?%", re.I)  # it isn't ready yet
+                  r"downloading|launching|please wait|just a moment)\b", re.I)  # it isn't ready yet
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
@@ -547,7 +547,7 @@ class Hands:
     def pausing(self, a):
         """`wait` without a name: up to that long, but no longer than it takes the screen to change and settle."""
         start, seconds = time.time(), min(float(a.get("seconds", 0.5)), LONGEST[0])
-        before, then, last, since = self.before, self.then or {}, None, start
+        before, then, last, since, part = self.before, self.then or {}, None, start, []
         want = plain(then.get("name") or "") if then.get("op") in ("click", "type", "wait") else ""
         look = before is not None and not a.get("exact") and seconds > 1
         while time.time() - start < seconds:
@@ -558,8 +558,10 @@ class Hands:
                         raise Refused("behind another job's")  # not worth bringing forward only for this
                     win = self.scan()
                     now, at = self.sight(win), time.time()
-                    if not last or not self.alike(now, last):
-                        last, since = now, at
+                    # A percentage that's going up is something loading. One that isn't is only the zoom
+                    sums = [i.name for i in self.items.values() if re.search(r"\d ?%", i.name)]
+                    if not last or not self.alike(now, last) or sums != part:
+                        last, since, part = now, at, sums
                     calm, names = at - since, [plain(i.name) for i in self.items.values()]
                     if (before == () or not self.alike(now, before)) and not any(BUSY.search(n) for n in names):
                         if want and want in names:
