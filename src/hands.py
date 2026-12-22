@@ -1263,13 +1263,13 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
-ALIKE = str.maketrans("01i|!58qvw", "olllls" "bgyu")  # what pixel letters get mistaken for
-PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d"), ("fi", "a")  # one blocky letter read as two
+ALIKE = str.maketrans("058qvw", "osbgyu")  # what pixel letters get mistaken for
+PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d")  # one blocky letter read as two
 
 
 def fold(text):
     """A name with the letters that a misread picture mixes up made the same: "De1ete Wor1d" -> "deleteworld"."""
-    text = text.lower()
+    text = re.sub(r"[1i|!]", "l", text.lower())
     for two, one in PAIRS:
         text = text.replace(two, one)
     return re.sub(r"[\W_]", "", text.translate(ALIKE))
@@ -1316,6 +1316,7 @@ def one_off(a, b):
 def sounds_risky(name):
     """RISKY, for words read from a picture, where "Delete" may come out as "De1ete", "Dele te" or "DeleteWorld"."""
     joined = re.sub(r"(?<!\S)\w(?: \w)+(?!\S)", lambda m: m[0].replace(" ", ""), name)  # "D e l e t e"
+    joined = re.sub(r"(?i)\bf[il1](?=\w)", "a", joined)  # a blocky "A", as in "fillow"
     if RISKY.search(name) or RISKY.search(joined):
         return True
     whole = [w.strip("!?|'\"*-") for w in re.findall(r"[^\s,.;:/()]+", joined)]
@@ -1501,6 +1502,7 @@ class PC:
         self.apps = None
         self.reader, self.unreadable = None, 0  # reads words in pictures: see learn_to_read
         self.eyes, self.rest = None, 0.0  # the thread it reads on, and when to try again after it keeps failing
+        self.second = {}               # what a second look found that the first missed: {window: (when, the words)}
         self.read = {}                 # what it read last: {window: (picture, left, top, the words, when to look again)}
         self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
@@ -2082,7 +2084,13 @@ class PC:
             now = self._grab({"left": l, "top": t, "width": r - l, "height": b - t})
         except Exception:
             return False
-        return now.tobytes() == was[0].crop((l - was[1], t - was[2], r - was[1], b - was[2])).tobytes()
+        return self.alike(box, was[:3], (now, l, t))
+
+    @staticmethod
+    def alike(box, *pictures):
+        """Is this place alike in both pictures, each (picture, left, top)?"""
+        a, b = (p[0].crop((box[0] - p[1], box[1] - p[2], box[2] - p[1], box[3] - p[2])) for p in pictures)
+        return a.tobytes() == b.tobytes()
 
     def recognise(self, img, check):
         job, end = self.eyes.submit(self.reader, img), time.time() + 4
@@ -2097,7 +2105,7 @@ class PC:
     def words(self, hwnd, fresh=True, check=lambda: None):
         """The lines of words in a window that's only a picture. None if they couldn't be read. Reading takes about a
         tenth of a second, so unless something was just done (`fresh`), what it read a moment ago will do."""
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageOps
         if time.time() < self.rest:
             return None
         was = self.read.get(hwnd)
@@ -2118,6 +2126,17 @@ class PC:
                 k = min(2, (3_000_000 / (img.width * img.height)) ** 0.5, self.reader.biggest / max(img.size))
                 size = max(1, int(img.width * k)), max(1, int(img.height * k))
                 found = lines_of(self.recognise(img.resize(size, Image.BICUBIC), check), k, l, t)
+                clear = lambda i: not any(overlap(i.rect, f.rect) for f in found)  # noqa: E731
+                when, extra = self.second.get(hwnd, (0, []))
+                if fresh or time.time() - when > 1.5:  # not every time while waiting: it takes as long again
+                    # Light letters on something busy are often missed, so look again with only what's bright.
+                    bright = ImageOps.invert(img.convert("L").point(lambda v: max(0, v - 120) * 2)).resize(size, Image.BICUBIC)
+                    extra, when = lines_of(self.recognise(bright, check), k, l, t), time.time()
+                else:  # what that found last time, where it still looks the same
+                    extra = [i for i in extra if self.alike(i.rect, was[:3], (img, l, t))]
+                extra = [i for i in extra if clear(i)]
+                self.second = {hwnd: (when, extra)}
+                found = found + extra
         except Refused:  # they pressed Stop
             raise
         except Exception as e:
@@ -4794,8 +4813,8 @@ class Server:
 
     def _ready(self):
         if self.hands is None:
-            from PIL import Image, ImageChops, ImageDraw, ImageStat
-            assert ImageChops and ImageDraw and ImageStat
+            from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat
+            assert ImageChops and ImageDraw and ImageOps and ImageStat
             Image.init()
             self.hands = Hands(PC(self.s), self.s)
             self.hands.pc.learn_to_read()
