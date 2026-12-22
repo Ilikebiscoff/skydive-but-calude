@@ -92,3 +92,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "updater ${{ matrix.how }}", path: "updater_*.png"}
+  see:  # ways of seeing the screen, timed: tests/see.py
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = "1"; pip install -q uv
+          New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
+          Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Name HideFirstRunExperience -Value 1 -Type DWord
+          (Get-Content src\hands.py) | Select-Object -First 17 | Where-Object { $_ -match '^#   "' } | ForEach-Object { $_ -replace '^#\s+"','' -replace '",$','' } | Set-Content req.txt
+          uv venv -q --python 3.12 .venv; uv pip install -q -r req.txt winocr
+          .venv\Scripts\python tests\see.py src
