@@ -581,7 +581,7 @@ def yes(q): p.asked.append(q); p.close=[[W('Delete')],[W('Clel.ete')]]; return T
 p.ask=yes; assert 'clicked' in do(H,at_()) and p.ev; p.close=[[W('Save')]]; p.ev.clear(); assert 'clicked that spot' in do(H,at_()) and p.ev and len(p.asked)==2
 H,p,sh=game('Heading','Play'); H.run('look',{}); spot={'op':'click','x':(150-H.shot[0])/H.shot[2],'y':(88-H.shot[1])/H.shot[2],'label':'Play'}; p.win=h.Window(6,'javaw.exe','Other','GLFW30'); assert 'different window' in do(H,spot) and not p.ev   # a launcher gave way to its game
 H.run('look',{'whole':True}); spot.update(x=(150-H.shot[0])/H.shot[2],y=(88-H.shot[1])/H.shot[2]); p.win=h.Window(5,'javaw.exe','Minecraft','GLFW30'); assert 'clicked Play' in do(H,spot) and p.ev
-H,p,sh=game('Heading','Play'); p.win=h.Window(8,'notepad.exe','Notepad','#32770'); p.focused=lambda: h.Item(1,'Button','Save',(0,0,9,9)); out=do(H,{'op':'type','text':'dentist'}); assert 'Nothing was typed' in out and not p.ev,out   # "n" there is Don't Save
+H,p,sh=game('Heading','Play'); p.win=h.Window(8,'notepad.exe','Notepad','#32770'); p.focused=lambda: h.Item('Button','Save'); out=do(H,{'op':'type','text':'dentist'}); assert 'Nothing was typed' in out and not p.ev,out   # "n" there is Don't Save
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
     d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]

@@ -434,6 +434,7 @@ class Hands:
         self.dirty = True
         self.shot = None  # (left, top, scale, width, height)
         self.pictured = None  # the window that was a picture of, unless it was the whole screen
+        self.pressed = 0  # when the last click or key was
         self.more, self.seen = 0, None
         self.job = None          # a Job, when Claude is doing several things at once
         self.patience = 3.0      # seconds to wait for a name to appear
@@ -926,6 +927,8 @@ class Hands:
         if not isinstance(done, str):  # something slow to open: the other jobs can carry on meanwhile
             done = yield from self.minding(done)
         self.dirty = True
+        if op in ("click", "key"):
+            self.pressed = time.time()
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
@@ -1024,6 +1027,8 @@ class Hands:
             where["real"] = a.get("real")
             self.op_click(where)
             time.sleep(0.05)
+        else:  # Ctrl+N, say, can open a question a moment later, and the words would go into that
+            time.sleep(min(0.3, max(0, self.pressed + 0.3 - time.time())))
         win, f = self.pc.front(), self.pc.focused()
         self.guard(win.exe, win.title)
         if self.secret(f, win):
