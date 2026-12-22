@@ -26,6 +26,9 @@ try:
     srv = json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']
     server = subprocess.Popen([srv['command'], *srv['args']], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ok('server is up', wait(h.Named('Server').exists, 60))
+    a = h.App(); fits = {}
+    for n in h.App.PAGES: a.open(n); a.root.update(); p = a.pages[n]; fits[n] = p.winfo_reqheight(), p.winfo_height()
+    a.root.destroy(); ok('every page fits in the window', all(need <= has for need, has in fits.values()), fits)
     h.save_settings(live=False)
     # a PC with an older version: press "Install newest update", like a person
     disk = h.HOME / 'hands.py'; code = disk.read_text(encoding='utf-8'); feed = Path('Hands.bat').resolve().as_uri()

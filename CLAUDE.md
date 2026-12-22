@@ -37,6 +37,16 @@ its own computer control on the owner's PC. If `several()` is sure you asked for
 because Claude did them one by one anyway. It must stay quiet for one thing or dependent steps: `logic.py` lists plenty of
 phrases, so add any that go wrong. Neither may ever contain text from the screen.
 
+**Speech models:** `Ears.rungs()` lists them for this PC, best first: `BEST` on an NVIDIA card with memory to spare
+(`graphics_memory()`), then small.en, then base.en on the processor. `settle()` starts with the best one already downloaded, and
+`improve()` fetches a better one in the background and swaps it in between sentences. If one fails or gets slow (a game took
+the card), `hear()` steps down and the smaller one hears the same words. A model named in `speech_model` always wins.
+
+**Names it listens for:** `vocabulary()` gives the model a short list (`NAMES`, your picks, your apps) as `hotwords`. Measured, not
+guessed: it fixes "tell cord to..." (Claude), but a bare list stops the model writing full stops, which "While I talk" needs,
+so `hint()` always adds a sentence too. A long sentence full of names made it invent requests. Never put screen text in either,
+and keep `vad_filter` on: without it, noise turns into words.
+
 **While I talk** (`Bar.live`, off by default): `send_live()` sends each finished sentence (`whole()`)
 with the mic still on, one at a time and `LIVE_GAP` apart, whether or not Claude is busy.
 
@@ -142,6 +152,8 @@ the old version.
 
 - The speech model often leaves out full stops, so "While I talk" takes a pause as the end of a
   sentence (`Ears.punctuate`). Test it with real audio: typed-in sentences hid this in 2.5.
+- A quiet microphone was never heard at all, because anything under a fixed loudness was ignored. `Ears.learn()` now sets that
+  level from your voice.
 - Delete, and "clear" (Ctrl+A, Delete), wiped whatever was selected when no text box had the focus, such
   as files in Explorer. Both now ask unless a text box is known to have it (`confirm_delete`).
 - **Never print to stdout in `--mcp`.** It's Claude's pipe.
