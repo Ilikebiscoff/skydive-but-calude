@@ -57,6 +57,10 @@ async def main():
             except asyncio.TimeoutError: pass
             tx,d,_=await do({'op':'wait','seconds':.1}); ok('recovers after cancel','Stopped' not in tx,f'{d:.1f}s {tx[:60]}')
             tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
+            tx,d,_=await do({'op':'click','names':['9','Add','8','Equals']}); tx2,_,_=await call('read_screen',{'find':'17'}); ok('a run of clicks in one go','17' in tx2.split('Window')[-1] and 'clicked Equals' in tx and 'Button' not in tx2,f'{d:.2f}s {tx[:80]} {tx2[:200]}')
+            c_=pc.target().hwnd; r_=pc.rect(c_); u.SetWindowPos(c_,None,r_[0]+60,r_[1]+40,0,0,0x15); await do({'op':'click','names':['6','Add','7','Equals']}); tx2,_,_=await call('read_screen',{'find':'13'}); ok('clicks where things are after the window moves','13' in tx2 and 'Nothing with' not in tx2,tx2[:200]); u.SetWindowPos(c_,None,r_[0],r_[1],0,0,0x15)
+            size=lambda im:__import__('PIL.Image').Image.open(__import__('io').BytesIO(base64.b64decode(im[0].data))).size
+            _,_,i1=await call('look'); _,_,i2=await call('look',{'whole':True}); (R/'look_window.jpg').write_bytes(base64.b64decode(i1[0].data)); ok('look: just the window',size(i1)[0]<size(i2)[0],(size(i1),size(i2)))
             # bar in the way
             u.ShowWindow(bar(),4); i=next(i for i in pc.scan(pc.target().hwnd) if i.name=='7'); u.SetWindowPos(bar(),None,i.rect[0]-60,i.rect[1]-20,0,0,0x15); before=pc.rect(bar()); tx,_,_=await do({'op':'click','name':'7'}); ok('bar moves out of the way','clicked 7' in tx and pc.rect(bar())!=before and 'Calc' in tx,(before,pc.rect(bar()),tx[:150]))
             tx,d,_=await call('show',{'marks':[{'name':'8','label':'Press this','shape':'arrow'},{'name':'Equals','label':'Then this'}],'seconds':4}); await asyncio.sleep(1); ok('show','Showing 2' in tx,tx)
