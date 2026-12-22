@@ -29,6 +29,9 @@ is also where Hands looks for updates.
 thing. It also has a button to install the newest version, a list of what changed in each one, the settings, repair, a problem
 report to copy, and the uninstaller. Claude can't click or type in it.
 
+**Learn my apps:** Hands remembers what each button in your apps opened last time, so Claude can plan several clicks at once. It
+skips web pages, chats and email, and it stays on your PC. Turn it off, or make it forget, in My apps.
+
 **My apps:** pick what Claude uses for music, notes, searching, email, messages, videos and writing. Then "play
 some jazz" opens your music app, and searches open in your browser. Name another app and it uses that instead.
 

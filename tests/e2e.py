@@ -98,6 +98,13 @@ async def main():
             tx,_,_=await do({'op':'click','id':h.FIRST_POINT}); tx2,_,_=await call('read_screen'); ok('pointing: can click it',"'9'" in tx2 and 'clicked 9' in tx,tx[:200])
             u.SetWindowPos(calc,None,300,300,0,0,0x15); tx,_,_=await do({'op':'click','id':h.FIRST_POINT}); ok("pointing: won't click if it has moved",'Stopped at click' in tx,tx[:200])
             bar_type('play some music'); await wait(lambda: 'play some music\n' in SENT.read_text(),12); tx,_,_=await call('pointed_at'); ok('pointing: only when you say so',"weren't pointing" in tx and 'music (pointing)' not in SENT.read_text(),tx[:100])
+            # ---- learning what a button opens, to plan ahead next time
+            subprocess.run('taskkill /f /im notepad.exe',shell=True,capture_output=True); await asyncio.sleep(1); h.LEARNED.unlink(missing_ok=True)
+            tx,_,_=await do({'op':'open','name':'notepad'},{'op':'type','text':'my private words'}); one=await do({'op':'click','name':'File'}); tx2,_,_=await do({'op':'click','name':'File'},{'op':'click','name':'Page Setup'}); await do({'op':'click','name':'Cancel'})
+            tx3,_,_=await call('read_screen'); raw=h.LEARNED.read_text(encoding='utf-8') if h.LEARNED.exists() else ''; print('  learned:',tx3[-700:]); ok('learning: next time it says what File opens, two steps ahead','Last time' not in tx and 'File: ' in tx3.split('Last time')[-1] and 'Page Setup' in tx3.split('Last time')[-1] and 'Portrait' in tx3.split('Last time')[-1],(one[0][:200],tx2[:300]))
+            ok('learning: nothing you wrote is kept',raw and 'private' not in raw,raw[:600]); two=await do({'op':'click','name':'File'}); print(f'  opening a menu: {one[1]:.2f}s the first time, {two[1]:.2f}s once it knows')
+            t=time.time(); tx,_,_=await do({'op':'click','name':'File'},{'op':'click','name':'Page Setup'},{'op':'click','name':'Landscape'},{'op':'click','name':'Cancel'}); ok('learning: the whole run in one go','clicked Cancel' in tx,(f'{time.time()-t:.2f}s',tx[:300]))
+            h.save_settings(learn=False); tx,_,_=await call('read_screen'); ok('learning: off means off','Last time' not in tx,tx[-200:]); h.save_settings(learn=True)
             # ---- several jobs at once, sharing the mouse
             subprocess.run('taskkill /f /im notepad.exe & taskkill /f /im win32calc.exe',shell=True,capture_output=True); await asyncio.sleep(1)
             sums=lambda a,b: [{'op':'open','name':'calculator'},{'op':'click','name':a},{'op':'click','name':'Add'},{'op':'click','name':b},{'op':'click','name':'Equals'}]

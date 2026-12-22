@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.18"
+VERSION = "2.19"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -157,6 +157,9 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.19", ["Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
+              "Less waiting: clicks by part of a name are quicker, and Hands moves on as soon as it sees what it expected.",
+              "It never learns from web pages, chats or email, and it all stays on this PC. Turn it off, or have it forget: My apps."]),
     ("2.18", ["Games: Hands reads the words in a game where it can, so Claude can click a button like \"Singleplayer\" or wait for it.",
               "Results from a game come with a small picture, so Claude can see where it's got to.",
               "When you ask for separate things, like a video and a game, Hands tells Claude to use agents.",
@@ -215,6 +218,7 @@ STATUS = HOME / "status.json"    # server -> bar: what Claude is doing
 MARKS = HOME / "marks.json"      # server -> bar: things to draw on screen
 CURSORS = HOME / "cursors.json"  # server -> bar: where each job is, and what it's doing
 POINT = HOME / "point.json"      # bar -> server: what you were pointing at
+LEARNED = HOME / "learned.json"  # what each button in your apps led to, so Claude can plan ahead
 OPEN = HOME / "open.json"        # the Start menu shortcut -> bar: open the pop-up
 SETUP_LOG = HOME / "setup.log"
 READY = HOME / "ready"           # setup has finished, so Hands.exe can go straight to the pop-up
@@ -234,6 +238,8 @@ haven't seen the next screen yet; it waits for that name to appear. `do` returns
 so you rarely need `look`.
 - Plan the whole run of clicks before you start. For several in a row in one window, like buttons on a \
 calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "8", "Equals"].
+- "Last time" in a result says what a button or shortcut led to before. Use it to plan the whole run and send every \
+step in one `do`, clicking by `name`, without looking in between. If it's different this time, go by what's on screen.
 - To see the screen, use the cheapest thing that will do: what `do` returned, then `read_screen` with \
 `find` for one thing, then all of `read_screen`, then `look` for pictures and layout.
 - When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
@@ -433,6 +439,7 @@ class Hands:
         self.pc, self.s = pc, shared
         self.ids, self.next_id = {}, 1
         self.items, self.lines, self.hwnd = {}, {}, None
+        self.app = ""  # which app that is, for what's been learned about it
         self.dirty = True
         self.shot = None  # (left, top, scale, width, height)
         self.pictured = None  # the window that was a picture of, unless it was the whole screen
@@ -446,6 +453,8 @@ class Hands:
         self.clicked = ""        # what it says where Claude last clicked in a picture
         self.no = self.over = 0  # the call it's on, and the call in which Claude dropped everything before
         self.running, self.used = threading.Lock(), time.time()
+        self.arrived = None      # the window, if it has just been read and shows what was expected
+        self.led = None          # the click whose result is still to be learned: (app, key, name, what was there before)
         self.agreed = None       # the question the user has just said yes to, and what it was about
 
     # ----- reading the screen -----
@@ -456,6 +465,7 @@ class Hands:
             raise Refused("Reading this app is blocked.")
         if win.hwnd != self.hwnd:
             self.ids, self.lines, self.hwnd = {}, {}, win.hwnd
+            self.app = app_key(win)
             self.blind_since, self.clicked = 0.0, ""
         count, items = collections.Counter(), {}
         found = self.pc.scan(win.hwnd)
@@ -478,7 +488,7 @@ class Hands:
     def describe(self, full=False):
         """The screen as text, or just what changed since Claude last saw it."""
         old = {} if full else self.lines
-        win = self.scan()
+        win, self.arrived = self.arrived or self.scan(), None
         if win.hwnd != self.seen:
             old, self.seen = {}, win.hwnd
         new = {}
@@ -503,11 +513,59 @@ class Hands:
         gone = [k for k in old if k not in new]
         if not old or len(changed) > len(new) * 0.6:
             cut = f"\n({self.more} more not listed. Scroll, or look.)" if self.more else ""
-            return head + "\n".join(new.values()) + cut
+            return head + "\n".join(new.values()) + cut + self.ahead(self.items.values(), True)
         if not changed and not gone:
             return head + "No visible change."
         text = head + "Changed since last time:\n" + "\n".join(changed)
-        return text + (f"\nGone: {gone}" if gone else "")
+        return text + (f"\nGone: {gone}" if gone else "") + self.ahead(
+            [it for k, it in self.items.items() if old.get(k) != new[k]])
+
+    # ----- learning what leads to what -----
+    def about_to(self, kind, name):
+        """This is about to be pressed. Remember what's on screen now, to see what it changes."""
+        self.learn()  # what the last one led to, now that this has been found
+        if not self.dirty and not self.drawn and kind in LEARN and ordinary(name) and settings().get("learn", True):
+            self.led = self.app, plain(name), clean(name.split("\t")[0], 40), {plain(i.name) for i in self.items.values()}
+
+    def learn(self, settled=False):
+        led, self.led = self.led, None
+        if not led or self.dirty or self.drawn or self.app != led[0]:
+            return
+        app, key, name, before = led
+        LESSONS.add(app, key, name, [i.name for i in self.items.values() if i.kind in LEARN | {"Edit"} and not i.password
+                                     and ordinary(i.name) and plain(i.name) not in before], settled)
+
+    def expected(self):
+        """Has the last click already led to everything it did last time? Then there's no need to wait and see."""
+        self.arrived = None
+        then = LESSONS.of(self.led[0]).get(self.led[1]) if self.led else None
+        if not then or then["odd"] or len(then["shows"]) < 2:
+            return False
+        try:
+            win = self.scan()
+        except Refused:
+            return False
+        names = {plain(i.name) for i in self.items.values()}
+        if self.drawn or self.app != self.led[0] or not {plain(n) for n in then["shows"]} <= names:
+            return False
+        self.arrived = win
+        return True
+
+    def ahead(self, items, full=False):
+        """What the things on this list led to last time. It came from the screen, so it stays inside <screen>."""
+        known = LESSONS.of(self.app) if settings().get("learn", True) else {}
+        here, out = {plain(i.name) for i in self.items.values()}, []
+
+        def after(key, deep):
+            names = [n for n in known[key]["shows"] if plain(n) not in here] if key in known and known[key]["odd"] < 2 else []
+            return ", ".join(clean(n, 40) + (f" ({more})" if deep and plain(n) != key and (
+                more := after(plain(n), False)) else "") for n in names[:10 if deep else 5])
+        for key in dict.fromkeys([plain(i.name) for i in items if i.kind in LEARN] + [
+                k for k in known if full and k not in here and SHORTCUT.match(k)]):
+            then = after(key, True)
+            if then:
+                out.append(f"{clean(known[key]['name'], 40)}: {then}")
+        return "\nLast time, these led to:\n" + clip("\n".join(out[:15]), 900) if out else ""
 
     @staticmethod
     def picture(items):
@@ -621,9 +679,10 @@ class Hands:
             if title and self.drawn and word.search(win.title.lower()):
                 return None
             # A looser match has to wait a moment, in case the exact one is about to appear. That's
-            # less likely once the screen has stopped changing.
+            # less likely once the screen has stopped changing, or if nothing has been pressed for a while.
             now = [(i.kind, i.name) for i in self.items.values()]
-            best = self.seek(want, word, time.time() - start >= min(0.3 if now == was else 0.8, wait / 2))
+            calm = 0 if start - self.pressed > 2 and win.hwnd == self.seen and not self.drawn else 0.3
+            best = self.seek(want, word, time.time() - start >= min(calm if now == was else 0.8, wait / 2))
             was = now
             if best:
                 return best
@@ -925,6 +984,8 @@ class Hands:
             self.confirm(f"Claude has done {STEP_LIMIT} actions on this. Let it carry on?")
             self.s.steps = 0
         self.s.steps += 1
+        if op not in ("click", "key"):  # anything else changes the screen too, so what's learned would be muddled
+            self.learn()
         fn = getattr(self, f"op_{op}", None)
         if not fn:
             raise Refused(f"Unknown action: {op}")
@@ -934,6 +995,8 @@ class Hands:
         self.dirty = True
         if op in ("click", "key"):
             self.pressed = time.time()
+        else:
+            self.led = None
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
@@ -1018,6 +1081,10 @@ class Hands:
                     raise Refused("The picture keeps changing. Look at it again.")
                 return self.op_click(a, tries - 1)
         self.tell(f"Clicking {called}", (x, y))
+        if it and a.get("button", "left") == "left":
+            self.about_to(it.kind, it.name)
+        else:
+            self.led = None
         self.clicked = self.labels(x, y) if drawn else ""
         self.pc.click(it, x, y, a.get("button", "left"), bool(a.get("double")), win.hwnd,
                       bool(a.get("real")), self.check_stop, HOLD if drawn else 0)
@@ -1101,6 +1168,9 @@ class Hands:
         deletes = key == "delete" or (key == "d" and "ctrl" in mods and win.exe == "explorer.exe")
         if deletes and ("shift" in mods or not (f and f.kind in TYPING)):
             self.confirm_delete(win)
+        self.led = None
+        if SHORTCUT.match("+".join([*mods, key])) and self.hwnd == win.hwnd:
+            self.about_to("Button", "+".join([*mods, key]))
         self.pc.press(mods, key, win.hwnd, bool(a.get("real")))
         return f"pressed {a['keys']}"
 
@@ -1222,8 +1292,10 @@ class Hands:
             self.pc.hand_back(final=True)
             who = "part-way, because you dropped it" if dropped and not self.stopped else "by the user"
             return [f"Stopped {who}. Done before that: {'; '.join(done) or 'nothing'}."]
-        self.pc.settle()
+        if not self.expected():
+            self.pc.settle()
         text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
+        self.learn(settled=True)
         seen = self.glance()
         text = "\n".join([text, *seen[:1]])
         if self.pc.hand_back(final=True):
@@ -1373,6 +1445,88 @@ def clean(text, limit=100):
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+LEARN = {"Button", "MenuItem", "Tab", "CheckBox", "Radio", "ComboBox", "SplitButton"}  # never lists, text or links
+SHORTCUT = re.compile(r"((ctrl|alt|shift)\+)*(ctrl|alt)\+(shift\+)?\w$|f([1-9]|1[0-2])$")
+# Never learned from: web pages, and the apps with people's names on their buttons.
+PERSONAL = re.compile(r"whatsapp|telegram|signal|messenger|discord|slack|teams|skype|zoom|outlook|olk|mail|thunderbird|"
+                      r"phone|contacts|people|photos|bank|wallet|explorer|claude|^hands$|^python", re.I)
+
+
+def app_key(win):
+    """Which app a window belongs to, for learning. Empty if it's one to leave alone."""
+    exe = win.exe.lower()
+    name = win.title.split(" - ")[-1].strip() if exe == "applicationframehost.exe" else exe  # Windows' own frame, for many
+    return "" if not name or exe in BROWSERS or exe in NO_TOUCH | NO_LOOK or PERSONAL.search(name) or GAME.match(win.cls) \
+        else clean(name, 60).lower()
+
+
+def ordinary(name):
+    """A button's own name, not something of the user's, like a file, an address or a number."""
+    name = name.split("\t")[0].strip()
+    return 1 < len(name) <= 40 and len(name.split()) <= 5 and re.search(r"[^\W\d_]", name) and not re.search(
+        r"[@\\/]|\d{3}|\.\w{2,4}\b|https?:", name)
+
+
+def clip(text, limit):
+    """The whole lines that fit."""
+    return text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0]
+
+
+class Lessons:
+    """What each button in each app led to, kept in learned.json on this PC. Several Claude chats may share the file."""
+
+    def __init__(self):
+        self.apps, self.stamp, self.lock = {}, None, threading.Lock()
+
+    def load(self):
+        try:
+            stamp = LEARNED.stat().st_mtime_ns
+            if stamp != self.stamp:
+                data = json.loads(LEARNED.read_text(encoding="utf-8"))
+                self.apps = {a: {k: e for k, e in known.items() if isinstance(e.get("shows"), list) and "name" in e
+                                 and isinstance(e.get("odd"), int)} for a, known in data.items()}
+                self.stamp = stamp
+        except (OSError, ValueError, AttributeError):  # none yet, or you've had it forget them
+            self.apps, self.stamp = {}, None
+
+    def of(self, app):
+        with self.lock:
+            self.load()
+            return self.apps.get(app, {}) if app else {}
+
+    def add(self, app, key, name, shows, settled):
+        if not app:
+            return
+        with self.lock:
+            self.load()
+            known = self.apps.setdefault(app, {})
+            old = known.get(key)
+            shows = list(dict.fromkeys(clean(n.split("\t")[0], 40) for n in shows))[:12]
+            if not old and not shows:
+                return
+            was, odd = old["shows"] if old else [], old["odd"] if old else 0
+            if old and not set(was) & set(shows):  # somewhere else this time. Twice, and it isn't worth saying
+                odd = min(odd + 1, 3)
+            else:
+                odd = max(odd - 1, 0)
+            if not settled:  # it may still have been opening
+                shows = list(dict.fromkeys(shows + was))[:12] if set(was) & set(shows) else shows
+            entry = {"name": name, "shows": shows or was, "odd": odd}
+            if entry == old:
+                return
+            known.pop(key, None)
+            known[key] = entry  # the newest go last, so the oldest are dropped first
+            self.apps[app] = dict(list(known.items())[-80:])
+            self.apps[app] = self.apps.pop(app)
+            self.apps = dict(list(self.apps.items())[-60:])
+            try:
+                put_file(LEARNED, json.dumps(self.apps, ensure_ascii=False))
+                self.stamp = LEARNED.stat().st_mtime_ns
+            except OSError as e:
+                log(f"learned: {e}")
+
+
+LESSONS = Lessons()
 ALIKE = str.maketrans("058qvw", "osbgyu")  # what pixel letters get mistaken for
 PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d")  # one blocky letter read as two
 
@@ -6171,6 +6325,11 @@ class App(Pane):
             b.pack_configure(padx=0)
             self.words(row, title, 11, gap=(5, 0))
             self.picks[kind] = b
+        self.choice(self.kinds, "Learn my apps", "Claude plans ahead from what each button did last time. Kept on this PC.",
+                    "learn", [("Off", False), ("On", True)], bool(settings().get("learn", True)))
+        row = self.row(self.kinds, (4, 0))
+        self.forgot = self.button(row, "Forget what it's learned", self.forget, side="right")
+        self.forgot.pack_configure(padx=0)
         self.show_picks()
         # Choosing one: type to narrow the list down, then click it or press Enter.
         tk, px = self.tk, self.px
@@ -6196,6 +6355,11 @@ class App(Pane):
         self.search.bind("<Down>", lambda e: self.step(1))
         self.search.bind("<Up>", lambda e: self.step(-1))
         self.button(self.row(f, (10, 0)), "Back", lambda: self.pick(None))
+
+    def forget(self):
+        LEARNED.unlink(missing_ok=True)
+        self.forgot.config(text="Forgotten")
+        self.root.after(2000, lambda: self.forgot.config(text="Forget what it's learned"))
 
     def show_picks(self):
         mine = my_apps()
@@ -6527,7 +6691,7 @@ class App(Pane):
             if now:
                 for key, value in (("talk", talking()), ("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
                                    ("pointing", bool(now.get("pointing", True))),
-                                   ("instant", bool(now.get("instant", True))),
+                                   ("instant", bool(now.get("instant", True))), ("learn", bool(now.get("learn", True))),
                                    ("screen", saved_screen())):
                     self.paint[key](value)
             if self.again.get():  # opened a second time

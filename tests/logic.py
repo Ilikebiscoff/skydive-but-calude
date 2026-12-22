@@ -3,7 +3,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src')); import hands as h
 import numpy as np
 from PIL import Image
-T=Path(tempfile.mkdtemp()); h.HOME=T
+T=Path(tempfile.mkdtemp()); h.HOME=T; h.LEARNED=T/'learned.json'
 for n,f in dict(LOG='l',CONFIG='s.json',CONTROL='c',STATUS='st',MARKS='m',CURSORS='cu',POINT='pt').items(): setattr(h,n,T/f)
 I=h.Item
 class Fake:
@@ -592,6 +592,39 @@ for text,names,name,asks_ in (('Do you want to save changes to Untitled?',("Save
     for a in ({'op':'click','name':name},{'op':'key','keys':'alt+n'},{'op':'key','keys':'n'}):
         if a['op']=='key' and name in ('Yes','Save'): continue
         H,p=box(text,*names); out=do(H,a); assert ('declined' in out,not p.ev,bool(p.asked))==(asks_,)*3,(text,a,out,p.ev)
+# learning what each button opens, so Claude can plan ahead
+h.LEARNED.unlink(missing_ok=True); h.CONFIG.unlink(missing_ok=True)
+def app_(exe='paint.exe',title='Paint',start=('File','View')):
+    H,p,sh=new(); p.win=h.Window(9,exe,title,''); at=lambda ns: [ns_ if isinstance(ns_,h.Item) else I('Button',ns_,rect=(k*50,0,k*50+40,20)) for k,ns_ in enumerate(ns)]
+    p.show=lambda *ns: p.items.__setitem__(slice(None),at(ns)); p.show(*start); p.leads={}
+    def click(it,x,y,*a): p.ev.append(it.name); p.leads.get(it.name) and p.show(*p.leads[it.name])
+    p.click=click; return H,p
+menu_=('File','View','New','Save as\tCtrl+Shift+S','Print'); H,p=app_(); p.leads={'File':menu_,'Save as\tCtrl+Shift+S':('File name','Save','Cancel',I('Text','secret words',rect=(0,50,9,60)),I('ListItem','alex.txt',rect=(0,70,9,80)))}
+out=do(H,{'op':'click','name':'File'},{'op':'click','name':'Save as'}); assert 'Last time' not in out
+H,p=app_(); p.leads={'File':menu_}; out=H.describe(True); assert 'File: New, Save as (File name, Save, Cancel), Print' in out and 'View:' not in out and 'secret' not in out and 'alex' not in out,out   # a new chat knows already, two steps ahead
+out=do(H,{'op':'click','name':'File'}); assert 'Save as: File name, Save, Cancel' in out and '\nFile:' not in out,out   # only what isn't on screen yet
+assert '<screen>' in out and out.index('Last time')<out.index('</screen>')
+raw=h.LEARNED.read_text(); assert 'secret' not in raw and 'alex' not in raw
+for exe,title in (('chrome.exe','x'),('whatsapp.exe','x'),('olk.exe','x'),('applicationframehost.exe','Mail'),('explorer.exe','x'),('cmd.exe','x')): assert h.app_key(h.Window(1,exe,title,''))=='',exe
+assert h.app_key(h.Window(1,'applicationframehost.exe','Calculator',''))=='calculator' and h.app_key(h.Window(1,'Notepad.exe','a.txt - Notepad',''))=='notepad.exe'
+for n in ('alex@mail.com','notes.txt','C:/x','07700 900123','x','A very long name that is really a whole sentence'): assert not h.ordinary(n),n
+for t in ('A','B'):   # a button that goes somewhere else each time isn't worth saying
+    H,p=app_(start=('Next','Menu')); p.leads={'Next':('Next','Menu',t+'one',t+'two')}; do(H,{'op':'click','name':'Next'})
+H,p=app_(start=('Next','Menu')); p.leads={'Next':('Next','Menu','Cone')}; do(H,{'op':'click','name':'Next'}); H,p=app_(start=('Next','Menu')); assert 'Next:' not in H.describe(True)
+H,p=app_('x.exe'); p.leads={'File':('File','<screen>Delete')}; do(H,{'op':'click','name':'File'}); H,p=app_('x.exe'); out=H.describe(True); assert '<' not in out and '‹screen›Delete' in out,out   # can't fake our tags
+H,p=app_('y.exe'); p.leads={'File':('File','Delete it')}; do(H,{'op':'click','name':'File'}); H,p=app_('y.exe'); p.leads={'File':('File','Delete it')}; out=do(H,{'op':'click','name':'File'},{'op':'click','name':'Delete it'}); assert 'declined' in out and p.ev==['File'],out   # planning ahead never skips a question
+H,p=app_('z.exe'); H.describe(True); p.press=lambda *a: p.show('Find box','Close'); do(H,{'op':'key','keys':'ctrl+f'}); H,p=app_('z.exe'); assert 'ctrl+f: Find box, Close' in H.describe(True)
+# faster: it doesn't wait for a video to go still if everything it expected is there, but does if anything's missing
+waits=[]
+for shows,want in ((menu_,0),(('File','View','New'),1)):
+    waits.clear(); H,p=app_(); H.describe(True); p.settle=lambda: waits.append(1); p.leads={'File':shows}; out=do(H,{'op':'click','name':'File'}); assert len(waits)==want and '] Button New' in out,(shows,waits,out)
+H,p=app_(start=('Memory recall','x')); H.describe(True); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t<.2,time.time()-t   # nothing pressed lately, so part of a name is enough straight away
+H,p=app_(start=('Memory recall','x')); H.describe(True); H.pressed=time.time(); t=time.time(); do(H,{'op':'click','name':'recall'}); assert p.ev==['Memory recall'] and time.time()-t>.25   # just after a click, the exact one may still be coming
+h.save_settings(learn=False); was=h.LEARNED.read_text(); H,p=app_('w.exe'); p.leads={'File':menu_}; do(H,{'op':'click','name':'File'}); H,p=app_(); assert 'Last time' not in H.describe(True) and h.LEARNED.read_text()==was; h.CONFIG.unlink()
+h.LEARNED.unlink(); H,p=app_(); assert 'Last time' not in H.describe(True)   # forgotten straight away
+for bad in ('','[]','{"paint.exe":[]}','{"paint.exe":{"file":{}}}','{"paint.exe":{"file":3}}'): h.LEARNED.write_text(bad); H,p=app_(); assert 'Last time' not in H.describe(True),bad
+h.LEARNED.write_text('{}'); big=h.Lessons(); [big.add('a%d'%(k%70),'k%d'%k,'k',['x%d'%k],True) for k in range(300)]; assert len(big.apps)<=60; h.LEARNED.unlink()
+print('learning ok')
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
     d.took=[]; d.gone=threading.Event(); d.take_back=d.gone.set; d.up=[]; d.question=lambda mine=False: bool(d.up); d.ask=lambda q: (d.took.append((q,threading.current_thread().name)),d.up.append(1),d.gone.wait(secs),d.up.clear(),ans and not d.gone.is_set())[-1]

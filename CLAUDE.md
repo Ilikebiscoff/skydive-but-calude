@@ -124,6 +124,12 @@ release from the live download, on the `scan` branch: after publishing, move `OL
 the published one, in `results/speed.txt`. `Hands.quick()` re-checks one listed thing (`PC.again`) instead of
 re-reading the window, and falls back to a full read if in any doubt. `tests/see.py` times ways of seeing. Most of the rest is Claude thinking, so save round trips.
 
+**Learning apps:** `Lessons` keeps what each button led to in `learned.json` ({app: {button: {name, shows, odd}}}), on this PC only.
+`about_to()` notes the screen before a click, `learn()` compares it after, and `ahead()` adds "Last time, these led to" inside
+`<screen>`, so Claude can send a whole run in one `do`. It's only a hint: every click is still found on the real screen and goes through
+the same checks. If everything expected is already there, `expected()` skips the wait for the screen to go still. It learns only from
+button-like things (`LEARN`, `ordinary`), never from browsers, chat, email or File Explorer (`app_key`), text, lists or pictures.
+
 **Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
 `_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds
 "(pointing)" to the message. Claude then calls `pointed_at`. The name on screen never goes in the message
