@@ -34,6 +34,14 @@ for name, exe in h.browsers().items():
     for kind in ('late', 'drip', 'fast'): case(f'{name}, {kind}', click(f'Go {kind}'), want=f'Finished {kind}', most=1.6)
     case(f"{name}, a name that isn't coming", click('Go drip'), {'op': 'wait', 'name': 'Zebra', 'seconds': 15}, want='Finished drip', most=8, never=True)
     pc.u.PostMessageW(w, 0x10, 0, 0); time.sleep(1.5)
+    if not old:  # a browser that takes longer to open its window than Hands stands there waiting for it
+        subprocess.run(['taskkill', '/f', '/im', os.path.basename(exe)], capture_output=True); time.sleep(1); w = subprocess.Popen(['notepad.exe']); time.sleep(2)
+        real, popen, h.my_apps, pc._await_window = (h.my_apps, pc._await_window), h.no_window, lambda name=name: {'browser': name}, lambda *a: None
+        def slowly(cmd, *a, **k): threading.Timer(5, lambda: popen([cmd[0], *([] if name == 'Firefox' else ['--hide-crash-restore-bubble']), *cmd[1:]], *a, **k)).start()
+        h.no_window = slowly
+        case(f'{name}, slow to open', {'op': 'url', 'url': 'http://127.0.0.1:8123/fast?1'}, {'op': 'wait', 'name': 'Finished fast', 'seconds': 25}, want='found Finished fast', most=4, never=True)
+        h.no_window = popen; (h.my_apps, pc._await_window) = real; w.kill()
+        subprocess.run(['taskkill', '/f', '/im', os.path.basename(exe)], capture_output=True); time.sleep(1)
 done, exe = Path(tempfile.gettempdir()) / 'bars.txt', Path(tempfile.gettempdir()) / 'slowapp.exe'; done.unlink(missing_ok=True); exe.unlink(missing_ok=True)
 code = r"""using System; using System.IO; using System.Windows.Forms;
 class A : Form { ProgressBar p = new ProgressBar(), song = new ProgressBar(); Label l = new Label(); Timer t = new Timer(); int n; string kind;

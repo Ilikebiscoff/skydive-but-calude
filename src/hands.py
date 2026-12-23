@@ -85,7 +85,7 @@ BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting
 STILL_BUSY = re.compile(r"(\.\.\.|…|\d ?%)\W*$")
 HOLD_ON = 10                 # seconds `do` keeps its answer back while the screen is still loading, without being asked
 ALL_THERE = (4, 6)           # seconds a loaded screen has to stay the same before a name isn't coming. The second is for games
-PAGE, EMPTY = "the page is still loading", "it's still empty"
+PAGE, EMPTY, UNOPENED = "the page is still loading", "it's still empty", "its window hasn't come up yet"
 SURE = ("a progress bar is moving", PAGE, "it isn't responding", "it says it's loading",
         "a percentage is changing")  # the rest are only a guess, so they hold things up for half as long
 OPENED = "(opened)"          # what an app shows once it's open, among the things learned about it
@@ -690,7 +690,7 @@ class Hands:
 
     def about_to(self, kind, name):
         """This is about to be pressed. Remember what's on screen now, to see what it changes."""
-        self.gave = ""
+        self.gave, self.pc.due = "", None
         self.page = self.page if self.dirty else self.pages()
         self.learn()  # what the last one led to, now that this has been found
         self.before = None if self.dirty else self.sight(Window(self.hwnd))
@@ -2018,6 +2018,7 @@ class PC:
         self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
         self.bars, self.bars_seen, self.stills, self.disk = {}, {}, {}, {}  # for telling when something has loaded
+        self.due = None  # what was opened but has no window yet: (is this window it?, the windows there were, when)
         self.flat, self.failed = {}, False  # windows with nothing to list: {window: (where and what, found, until when)}
         self.moved = 0.0               # when a window last came forward, because it takes a moment to be drawn
         self.before = {}   # the windows that were open when each of those jobs began waiting
@@ -2516,6 +2517,8 @@ class PC:
     # ----- is it still loading? -----
     def busy(self, hwnd, items):
         """Signs, other than what it says, that a window isn't ready: which one, or ""."""
+        if self.due and self.unopened(hwnd):
+            return UNOPENED
         if self.u.IsHungAppWindow(hwnd):
             return "it isn't responding"
         cls = self.info(hwnd).cls
@@ -2534,6 +2537,23 @@ class PC:
             if self.turning(hwnd, items):
                 return PAGE
         return "a progress bar is moving" if self.filling(hwnd) else ""
+
+    def unopened(self, hwnd):
+        """Is what was just opened still without a window? Then this is an old one, and says nothing about whether it
+        has loaded. When its window comes, go to it."""
+        its, had, since = self.due
+        new = next((h for h in self.all() if h not in had and self.workable(h) and its(h)), None)
+        if not new and hwnd in had and time.time() - since < 30:
+            return True
+        self.due = None
+        if not new or new == hwnd:
+            return False
+        try:
+            self.bring_here(new)
+            self.focus(new)
+        except Refused:
+            pass
+        return True  # what was read was still the old one
 
     def turning(self, hwnd, items):
         """Is the circle on a browser's tab going round? That's the only sign while a site hasn't answered yet."""
@@ -3404,6 +3424,7 @@ class PC:
             job.app = app
         else:
             new = self._await_window(before, 8, had)
+            self.due = None if new else (lambda h: self.fits(h, app), had, time.time())
         self.bring_here(new)
         self.claim(new)
         if new:
@@ -3479,6 +3500,9 @@ class PC:
         if mine and not new:  # it may have opened a tab without coming forward
             new = next((h for h in self.all() if browser_name(self.info(h).exe) == browser_name(mine)
                         and self.workable(h)), None)
+        its = browser_name(mine or self.browser() or "")
+        if its and not new and not self.job and not any(browser_name(self.info(h).exe) == its for h in had):
+            self.due = lambda h: browser_name(self.info(h).exe) == its, had, time.time()  # it's only just starting
         if self.job:
             new = self.own_window(new, before)
             self.claim(new)
