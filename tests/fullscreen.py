@@ -32,7 +32,10 @@ front = lambda: pc.u.GetForegroundWindow()
 def press(k): pc.key(['ctrl', 'alt'], k)
 def play():
     try:
-        time.sleep(4); ok('an ordinary desktop is no game', b.playing() is None)
+        time.sleep(4)
+        if sys.argv[2] == 'warm': c = h.claude_window(pc); print('log: warm', [i.kind for i in pc.scan(c)], [i.kind for i in b.pc.scan(c)] if 0 else '')
+        if sys.argv[2] == 'nogame': time.sleep(1); print('log: plain', h.type_into_claude(pc, 'hello there'), repr(sent.read_text()))
+        ok('an ordinary desktop is no game', b.playing() is None)
         subprocess.Popen([str(exe)]); end = time.time() + 15; g = None
         while time.time() < end and not g: time.sleep(.3); g = u.FindWindowW(None, 'Big game')
         time.sleep(1); pc.focus(g); time.sleep(1.5); ok('it knows a full-screen game is in front', b.playing() == g, (b.playing(), g)); lost.unlink(missing_ok=True)
@@ -44,9 +47,14 @@ def play():
         subprocess.run([sys.executable, 'snap.py', 'results/fullscreen.png']) if Path('snap.py').exists() else None
         import types
         old_scan = h.PC.scan
+        def kids(w):
+            out = []
+            @pc.enum
+            def each(c, _): out.append((c, pc.info(c).cls[-28:], bool(u.IsWindowVisible(c)), pc.rect(c))); return True
+            u.EnumChildWindows(w, each, 0); return out
         def scan(s, w):
             r = old_scan(s, w)
-            if s.info(w).exe == 'claude.exe': print('log: scan', len(r), [(i.kind, i.name[:20]) for i in r][:9], 'style', hex(u.GetWindowLongW(w, -20)))
+            if s.info(w).exe == 'claude.exe': print('log: scan', round(time.time() % 1000, 1), len(r), [i.kind for i in r][:9], kids(w), dict(s.warmed))
             return r
         h.PC.scan = scan
         rang.clear(); press('x'); time.sleep(.8); ok('Ctrl+Alt+X stops it', not b.ears.on and b.halted, b.ears.on)
