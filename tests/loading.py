@@ -29,18 +29,20 @@ click = lambda n: {'op': 'click', 'name': n}
 for name, exe in h.browsers().items():
     had = set(pc.all()); subprocess.Popen([exe, '--new-window', 'http://127.0.0.1:8123/fast'], stdout=-3, stderr=-3); end = time.time() + 30; w = None
     while time.time() < end and not w: time.sleep(.3); w = next((x for x in pc.all() if x not in had and pc.workable(x)), None)
-    print('==', name); time.sleep(6); pc.focus(w); H.run('read_screen', {}) if False else H.describe(True)
+    print('==', name); time.sleep(6); pc.focus(w); H.describe(True)
     for kind in ('late', 'drip', 'fast'): case(f'{name}, {kind}', click(f'Go {kind}'), want=f'Finished {kind}', most=1.6)
-    case(f"{name}, a name that isn't coming", click('Go fast'), {'op': 'wait', 'name': 'Zebra', 'seconds': 12}, want='Finished fast', most=8, never=True)
+    case(f"{name}, a name that isn't coming", click('Go drip'), {'op': 'wait', 'name': 'Zebra', 'seconds': 15}, want='Finished drip', most=8, never=True)
     pc.u.PostMessageW(w, 0x10, 0, 0); time.sleep(1.5)
-ps = Path(tempfile.gettempdir()) / 'bars.ps1'; done = Path(tempfile.gettempdir()) / 'bars.txt'; done.unlink(missing_ok=True)
-ps.write_text(r'''Add-Type -A System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Slow app'; $f.Width=520; $f.Height=420; $f.TopMost=$true
-$p=New-Object Windows.Forms.ProgressBar; $p.Top=60; $p.Width=300; $p.Visible=$false; $l=New-Object Windows.Forms.Label; $l.Top=110; $l.Width=400; $l.Text='Nothing yet'; $f.Controls.Add($p); $f.Controls.Add($l)
-$song=New-Object Windows.Forms.ProgressBar; $song.Top=300; $song.Width=300; $song.Value=40; $f.Controls.Add($song)
-$script:n=0; $t=New-Object Windows.Forms.Timer; $t.Interval=100; $t.Add_Tick({ $script:n++; if($p.Style -ne 'Marquee'){$p.Value=[Math]::Min(100,$script:n*4)}; if($script:n -ge 25){ $t.Stop(); $p.Visible=$false; $l.Text='All finished'; $f.Refresh(); [IO.File]::WriteAllText('%s','x') } })
-$i=0; foreach($k in 'Fill','Spin','Quick'){ $b=New-Object Windows.Forms.Button; $b.Text=$k; $b.Left=10+$i*100; $b.Top=10; $i++; $b.Add_Click({ $l.Text='Working on it'; $script:n=0; if($this.Text -eq 'Quick'){ $l.Text='That was quick' } else { $p.Value=0; $p.Style= if($this.Text -eq 'Spin'){'Marquee'}else{'Continuous'}; $p.Visible=$true; $t.Start() } }); $f.Controls.Add($b) }
-$f.ShowDialog()''' % done, encoding='utf-8')
-app = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ps)]); end = time.time() + 20
+done, exe = Path(tempfile.gettempdir()) / 'bars.txt', Path(tempfile.gettempdir()) / 'slowapp.exe'; done.unlink(missing_ok=True); exe.unlink(missing_ok=True)
+code = r"""using System; using System.IO; using System.Windows.Forms;
+class A : Form { ProgressBar p = new ProgressBar(), song = new ProgressBar(); Label l = new Label(); Timer t = new Timer(); int n;
+A() { Text = "Slow app"; Width = 520; Height = 420; TopMost = true; p.Top = 60; p.Width = 300; p.Visible = false; l.Top = 110; l.Width = 400; l.Text = "Nothing yet"; song.Top = 300; song.Width = 300; song.Value = 40;
+Controls.Add(p); Controls.Add(l); Controls.Add(song); int i = 0; foreach (string k in new[] {"Fill", "Spin", "Quick"}) { var b = new Button(); b.Text = k; b.Left = 10 + 100 * i++; b.Top = 10; b.Click += Go; Controls.Add(b); }
+t.Interval = 100; t.Tick += (s, e) => { n++; if (p.Style != ProgressBarStyle.Marquee) p.Value = Math.Min(100, n * 4); if (n >= 25) { t.Stop(); p.Visible = false; l.Text = "All finished"; Refresh(); File.WriteAllText(@"DONE", "x"); } }; }
+void Go(object s, EventArgs e) { string k = ((Button)s).Text; n = 0; l.Text = "Working on it"; if (k == "Quick") { l.Text = "That was quick"; return; } p.Value = 0; p.Style = k == "Spin" ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous; p.Visible = true; t.Start(); }
+[STAThread] static void Main() { Application.EnableVisualStyles(); Application.Run(new A()); } }""".replace('DONE', str(done))
+src = exe.with_suffix('.cs'); src.write_text(code, encoding='utf-8'); print(subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe', '/nologo', '/target:winexe', f'/out:{exe}', str(src)], capture_output=True, text=True).stdout[-600:])
+app = subprocess.Popen([str(exe)]); end = time.time() + 20
 while time.time() < end and not (w := pc.u.FindWindowW(None, 'Slow app')): time.sleep(.2)
 def stamp():
     while True:
@@ -49,7 +51,7 @@ def stamp():
 threading.Thread(target=stamp, daemon=True).start(); print('== an app'); time.sleep(1); pc.focus(w); H.describe(True)
 case('a bar filling up', click('Fill'), want='All finished'); case('a bar going round', click('Spin'), want='All finished')
 case("a click with nothing to wait for, next to a paused song's bar", click('Quick'), want='That was quick', never=True)
-case("a name that isn't coming", click('Fill'), {'op': 'wait', 'name': 'Zebra', 'seconds': 12}, want='All finished', most=9, never=True)
+case("a name that isn't coming", click('Fill'), {'op': 'wait', 'name': 'Zebra', 'seconds': 15}, want='All finished', most=9, never=True)
 app.kill(); fine = [x for x in late if x is not None and x > -.05]
 print(f'== finished screens straight away: {len(fine)} of {len(late)}, on average {sum(fine) / max(len(fine), 1):.2f}s after they were ready')
 print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)

@@ -2404,7 +2404,10 @@ class PC:
         if self.u.GetForegroundWindow() != hwnd:
             self.moved = time.time()
             # Windows only lets a program change focus after it has sent some input.
-            self.send([self.mev(0x0001)])
+            try:
+                self.send([self.mev(0x0001)])
+            except Refused:  # an app that runs as administrator is in front
+                pass
             self.u.SetForegroundWindow(hwnd)
             if self._in_front(hwnd, 0.4):
                 return
@@ -4656,6 +4659,9 @@ class Bar:
 
     def place(self):
         mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
+        if self.mode == "strip" and self.over() and len(screens()) > 1 and self.before and self.pc:  # where the game isn't
+            l, t, r, b = self.pc.rect(self.before)
+            mine = [s for s in screens() if not inside(s, (l + r) // 2, (t + b) // 2)] or mine
         l, t, r, b = mine[0]
         w, h = self.sizes[self.mode or "panel"]
         h += self.extra() if self.mode == "strip" else 0
@@ -5137,10 +5143,23 @@ class Bar:
             if not self.pending and self.s.transcribing <= 0:
                 self.say(self.speech)
 
+    game = heard_key = 0.0  # when you last talked over a full-screen game, and when hooks() last saw Ctrl+Alt+H
+    hidden = False          # did only Windows see the last one?
+
     def summon(self, talk=True):
         """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
+        game = self.playing() if talk else None
+        if talk:  # for problem reports: "nothing happened"
+            log("Ctrl+Alt+H" + (", over a full-screen game" if game else "") + (", which hides its keys" if self.hidden else "")
+                + ("" if self.can_talk() else ", but talking is switched off" if self.talk == "off" else
+                   ", but talking is only on while the Hands window is open") + ("" if self.ears.model else ", but still loading"))
+            self.hidden = False
         if not self.can_talk():  # switched off in Settings, so stay out of the way
+            if game and self.talk != "off":
+                self.chime("no")
             return
+        if game and self.mode != "panel":
+            return self.over_game(game)
         if talk and self.ears.on and self.mode != "panel":  # "While I talk", down to the strip
             self.toggle_mic()
             self.tell("Stopped listening.", 4)
@@ -5155,6 +5174,22 @@ class Bar:
         self.show("panel", focus=True)
         if talk:
             self.toggle_mic()
+
+    def over_game(self, game):
+        """The same with a full-screen game in front: by ear, and without taking the keyboard from it."""
+        if self.ears.on:
+            self.toggle_mic()  # that sends it, and then there's a sound
+            return
+        self.game, self.before = time.time(), game  # so it gets put back in front afterwards
+        if not self.ears.model:
+            self.chime("no")
+            self.tell(self.speech)
+            return
+        self.show("strip")
+        self.toggle_mic()
+        if self.ears.on:
+            self.say("Listening. Stop talking and it sends itself.")
+        self.chime("listening" if self.ears.on else "no")
 
     def stop(self):
         with self.words:  # nothing about an earlier message can be posted after this
@@ -5192,9 +5227,11 @@ class Bar:
         esc, mic = [0.0], [0.0]
 
         def on_key(msg, data):
+            now = time.time()
+            if data.vkCode in (72, 88):  # seen here, so the other way of hearing it isn't needed: see shortcuts()
+                self.heard_key = now
             if data.flags & 0x10 or msg not in (0x100, 0x104):  # typed by a program, or a key-up
                 return
-            now = time.time()
             if data.vkCode == 27:
                 if 0.05 < now - esc[0] < 1:
                     self.s.ui.put(("stop", None))
@@ -5204,6 +5241,68 @@ class Bar:
                     self.s.ui.put(("mic", None))
                 mic[0] = now
         keyboard.Listener(win32_event_filter=on_key).start()
+        threading.Thread(target=self.shortcuts, daemon=True).start()
+
+    def shortcuts(self):
+        """Ctrl+Alt+H once more, through Windows itself: a game that runs as administrator hides its keys from hooks().
+        And Ctrl+Alt+X to stop, while a full-screen game is in front and could be hiding Esc too."""
+        import ctypes
+        from ctypes import wintypes
+        u, m, on = ctypes.WinDLL("user32"), wintypes.MSG(), {}
+        while True:
+            try:
+                game = self.playing()
+                for n, key, want in ((1, 72, self.talk != "off"), (2, 88, bool(game))):
+                    if want and not on.get(n):  # 0x4003: ctrl and alt, and holding it down counts once
+                        on[n] = bool(u.RegisterHotKey(None, n, 0x4003, key))
+                    elif not want and on.pop(n, None):
+                        u.UnregisterHotKey(None, n)
+                end = time.time() + 1
+                while time.time() < end:
+                    while u.PeekMessageW(ctypes.byref(m), None, 0, 0, 1):
+                        if m.message == 0x0312:
+                            time.sleep(0.05)
+                            self.pressed(m.wParam)
+                    time.sleep(0.03)
+            except Exception as e:
+                log(f"shortcuts: {type(e).__name__}: {e}")
+                time.sleep(5)
+
+    def pressed(self, which):
+        if which == 2:
+            self.s.ui.put(("stop", None))
+        elif time.time() - self.heard_key > 0.5:  # hooks() didn't get it
+            self.hidden = True
+            self.s.ui.put(("mic", None))
+
+    def playing(self):
+        """The full-screen game in front, or None. It may cover the pop-up, and taking its keyboard could minimise it."""
+        if sys.platform != "win32":
+            return None
+        import ctypes
+        u = ctypes.WinDLL("user32")
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        h = u.GetForegroundWindow()
+        if not h:
+            return None
+        cls, box, style = ctypes.create_unicode_buffer(100), (ctypes.c_long * 4)(), u.GetWindowLongW(ctypes.c_void_p(h), -16)
+        u.GetClassNameW(ctypes.c_void_p(h), cls, 100)
+        u.GetWindowRect(ctypes.c_void_p(h), box)
+        if cls.value in SHELL or cls.value.startswith(("Chrome_", "Mozilla", "TkTop", "ApplicationFrame")) or style & 0x00C00000 == 0x00C00000:
+            return None  # the desktop, a video in a browser, or an ordinary window
+        l, t, r, b = box
+        return h if any(l <= s[0] and t <= s[1] and r >= s[2] and b >= s[3] for s in screens()) else None
+
+    def chime(self, kind):
+        """A short sound, for when the pop-up may be out of sight behind a game."""
+        def play():
+            try:
+                import winsound
+                for pitch, ms in {"listening": ((660, 70), (880, 90)), "sent": ((880, 70),), "no": ((300, 200),)}[kind]:
+                    winsound.Beep(pitch, ms)
+            except Exception as e:
+                log(f"chime: {type(e).__name__}: {e}")
+        threading.Thread(target=play, daemon=True).start()
 
     # ----- keeping up to date -----
     def pump(self):
@@ -5226,6 +5325,8 @@ class Bar:
             elif kind == "sent":
                 self.before, self.claude_at = None, time.time()
                 self.tell("Sent. Claude is on it...", 20)
+                if self.over():
+                    self.chime("sent")
             elif kind == "heard":
                 if STOP_ONLY.match(data):  # acts at once, without waiting for you to finish
                     self.stop()
@@ -5247,7 +5348,11 @@ class Bar:
                     self.ears.forget()
                 text = " ".join([text, *self.pending])
                 self.pending.clear()
-                self.show("panel", focus=True)
+                if self.over():
+                    self.chime("no")
+                    self.show("panel")  # there when you leave the game
+                else:
+                    self.show("panel", focus=True)
                 self.listening(text)
                 self.say(f"Not sent. {problem} Press Enter to try again.", self.HOT)
             elif kind == "mic":
@@ -5329,7 +5434,13 @@ class Bar:
             self.ears.forget()
             self.show("strip")
             self.tell("Done.", 4)
+            if self.over():
+                self.chime("sent")
         return False
+
+    def over(self):
+        """Was the last thing said over a full-screen game?"""
+        return time.time() - self.game < 180
 
     def _instant(self, a, number):
         """True if it's done. Anything else goes to Claude as usual."""
