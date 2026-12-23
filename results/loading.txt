@@ -1,0 +1,102 @@
+== Firefox
+     log: clicked Go late
+     log: loaded in 2.5s: the page is still loading, before that
+PASS Firefox, late: answered 0.21s after it was ready (2.88s in all) 
+     log: clicked Go drip
+     log: loaded in 2.6s: the page is still loading, before that
+PASS Firefox, drip: answered 0.26s after it was ready (2.83s in all) 
+     log: clicked Go fast
+PASS Firefox, fast: answered 0.27s after it was ready (0.32s in all) 
+     log: clicked Go drip
+     log: REFUSED It finished loading, but nothing called "Zebra" came up in 7s. This is what did. If it really takes longer, wait for the same name again.
+PASS Firefox, a name that isn't coming: answered 4.65s after it was ready (7.19s in all) 
+     log: opened http://127.0.0.1:8123/fast?1
+     log: found Finished fast, 6s
+     log: loaded in 0.5s: a progress bar is moving, before that
+PASS Firefox, slow to open: answered 1.16s after it was ready (7.11s in all) 
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 62766)
+Traceback (most recent call last):
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\http\server.py", line 440, in handle
+    self.handle_one_request()
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\http\server.py", line 408, in handle_one_request
+    self.raw_requestline = self.rfile.readline(65537)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socket.py", line 720, in readinto
+    return self._sock.recv_into(b)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 62774)
+Traceback (most recent call last):
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 697, in process_request_thread
+    self.finish_request(request, client_address)
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 766, in __init__
+    self.handle()
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\http\server.py", line 440, in handle
+    self.handle_one_request()
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\http\server.py", line 428, in handle_one_request
+    method()
+  File "D:\a\skydive-but-calude\skydive-but-calude\tests\loading.py", line 19, in do_GET
+    s.wfile.write(f'<button>Finished {kind}</button>'.encode()); ready[0] = time.time()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\runneradmin\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\socketserver.py", line 845, in write
+    self._sock.sendall(b)
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+----------------------------------------
+== Google Chrome
+     log: clicked Go late
+     log: loaded in 2.8s: the page is still loading, before that
+PASS Google Chrome, late: answered 0.48s after it was ready (3.04s in all) 
+     log: clicked Go drip
+     log: loaded in 2.7s: the page is still loading, before that
+PASS Google Chrome, drip: answered 0.44s after it was ready (3.00s in all) 
+     log: clicked Go fast
+PASS Google Chrome, fast: answered 0.34s after it was ready (0.40s in all) 
+     log: clicked Go drip
+     log: REFUSED It finished loading, but nothing called "Zebra" came up in 7s. This is what did. If it really takes longer, wait for the same name again.
+PASS Google Chrome, a name that isn't coming: answered 4.29s after it was ready (6.86s in all) 
+     log: opened http://127.0.0.1:8123/fast?1
+     log: found Finished fast, 6s
+     log: loaded in 0.6s: a progress bar is moving, before that
+PASS Google Chrome, slow to open: answered 0.94s after it was ready (6.41s in all) 
+== Microsoft Edge
+     log: clicked Go late
+     log: loaded in 2.8s: the page is still loading, before that
+PASS Microsoft Edge, late: answered 0.54s after it was ready (3.09s in all) 
+     log: clicked Go drip
+     log: loaded in 2.8s: the page is still loading, before that
+PASS Microsoft Edge, drip: answered 0.47s after it was ready (3.03s in all) 
+     log: clicked Go fast
+PASS Microsoft Edge, fast: answered 0.33s after it was ready (0.39s in all) 
+     log: clicked Go drip
+     log: REFUSED It finished loading, but nothing called "Zebra" came up in 7s. This is what did. If it really takes longer, wait for the same name again.
+PASS Microsoft Edge, a name that isn't coming: answered 4.26s after it was ready (6.82s in all) 
+     log: opened http://127.0.0.1:8123/fast?1
+     log: found Finished fast, 6s
+     log: loaded in 0.6s: a progress bar is moving, before that
+PASS Microsoft Edge, slow to open: answered 0.91s after it was ready (6.52s in all) 
+
+== an app
+     log: clicked Fill
+     log: loaded in 2.7s: a progress bar is moving, before that
+PASS a bar filling up: answered 0.12s after it was ready (2.92s in all) 
+     log: clicked Spin
+     log: loaded in 2.7s: a progress bar is moving, before that
+PASS a bar going round: answered 0.10s after it was ready (2.91s in all) 
+     log: clicked Quick
+PASS a click with nothing to wait for, next to a paused song's bar: answered 0.28s after it was ready (0.28s in all) 
+     log: clicked Fill
+     log: REFUSED It finished loading, but nothing called "Zebra" came up in 7s. This is what did. If it really takes longer, wait for the same name again.
+PASS a name that isn't coming: answered 4.27s after it was ready (7.07s in all) 
+== finished screens straight away: 11 of 11, on average 0.32s after they were ready
+ALL PASSED

@@ -1,0 +1,19 @@
+
+PASS the Claude app has been read while it could be seen {459342}
+PASS an ordinary desktop is no game 
+PASS it knows a full-screen game is in front (2163638, 2163638)
+PASS a key pressed by a program is ignored []
+PASS Ctrl+Alt+H is heard through Windows itself ['listening']
+PASS with a sound ['listening']
+PASS the game keeps the keyboard 2163638
+PASS the strip is showing strip
+PASS Ctrl+Alt+X stops it False
+PASS pressing it again sends to Claude Use the Hands tools: (I pressed Stop, so drop everything I asked for before this.) which planet is the biggest one
+
+PASS with a sound ['listening', 'sent']
+PASS and the game is back in front 2163638
+PASS no game: not one any more 
+2026-12-23 21:53:18  Ctrl+Alt+H, over a full-screen game, which hides its keys
+2026-12-23 21:53:19  Ctrl+Alt+H, over a full-screen game, which hides its keys
+2026-12-23 21:53:20  Ctrl+Alt+H, over a full-screen game, which hides its keys
+ALL PASSED

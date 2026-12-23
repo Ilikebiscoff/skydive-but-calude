@@ -1,0 +1,16 @@
+
+    Directory: C:\Users\runneradmin\.hands
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a---          12/23/2026  9:37 PM         462336 Hands.exe
+-a---          12/23/2026  9:39 PM          29179 hands.ico
+-a---          12/23/2026  9:39 PM            158 hands.log
+-a---          12/23/2026  9:38 PM            762 Hands.mcpb
+-a---          12/23/2026  9:37 PM         390475 hands.py
+-a---          12/23/2026  9:38 PM              4 ready
+-a---          12/23/2026  9:38 PM           1050 setup.log
+-a---          12/23/2026  9:39 PM         383468 update.py
+
+
+True

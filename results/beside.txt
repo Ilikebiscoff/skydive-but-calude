@@ -1,0 +1,28 @@
+PASS the agent does its sums while the other task waits 1.1s Done: opened Calculator; clicked 9; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[1] Text Running History
+[2] Text Memory
+[3] Text Result = '17'
+[40] Text 17
+[5]
+PASS and that task still types in its own window, on time 5.6s 'only here 0' Done: opened beside.txt - Notepad; waited; pressed ctrl+a; typed 11 characters; pressed ctrl+s.
+<screen>
+Window: beside.txt - Notepad (notepad.exe)
+Changed since last time:
+[1] Document Text Editor = 
+PASS the agent does its sums while the other task waits 1.0s Done: opened Calculator; clicked 4; clicked Add; clicked 3; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+Changed since last time:
+[3] Text Result = '7'
+[41] Text 7
+Gone: [40]
+</screen>
+PASS and that task still types in its own window, on time 5.6s 'only here 1' Done: opened beside.txt - Notepad; waited; pressed ctrl+a; typed 11 characters; pressed ctrl+s.
+<screen>
+Window: beside.txt - Notepad (notepad.exe)
+Changed since last time:
+[1] Document Text Editor = 
+PASS Stop ends both ['Stopped by the user. Done before that: opened beside.txt - Notepad.', 'Stopped by the user. Done before that: nothing.']
+ALL PASSED

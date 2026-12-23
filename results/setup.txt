@@ -1,0 +1,32 @@
+Downloading faster-whisper (1.1MiB)
+Downloading hf-xet (4.0MiB)
+Downloading tokenizers (2.7MiB)
+Downloading pywin32 (6.6MiB)
+Downloading numpy (12.0MiB)
+Downloading pydantic-core (2.2MiB)
+Downloading onnxruntime (15.9MiB)
+Downloading cryptography (3.8MiB)
+Downloading nvidia-cublas-cu12 (527.5MiB)
+Downloading av (28.7MiB)
+Downloading pillow (6.9MiB)
+Downloading nvidia-cuda-nvrtc-cu12 (72.9MiB)
+Downloading nvidia-cudnn-cu12 (666.0MiB)
+Downloading ctranslate2 (22.5MiB)
+ Downloaded faster-whisper
+ Downloaded pydantic-core
+ Downloaded hf-xet
+ Downloaded tokenizers
+ Downloaded pillow
+ Downloaded cryptography
+ Downloaded ctranslate2
+ Downloaded av
+ Downloaded onnxruntime
+ Downloaded pywin32
+ Downloaded numpy
+ Downloaded nvidia-cuda-nvrtc-cu12
+ Downloaded nvidia-cublas-cu12
+ Downloaded nvidia-cudnn-cu12
+Installed 65 packages in 8.22s
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+extension: nothing opens .mcpb files
+done

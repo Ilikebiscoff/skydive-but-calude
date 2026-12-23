@@ -1,0 +1,52 @@
+PASS server is up 
+PASS talking only works with the window open 
+PASS every page fits in the window {'Home': (478, 567), 'Activity': (141, 567), 'My apps': (482, 567), 'Settings': (545, 567), "What's new": (94, 567), 'Help': (424, 567), 'Uninstall': (196, 567)}
+PASS the update button installs it 
+PASS and opens the new window 
+PASS it knows Claude still has the old one 
+PASS the real Claude app opens 
+PASS Restart Claude closes it and opens it again ('C:\\Users\\runneradmin\\AppData\\Local\\AnthropicClaude\\app-19.39161.7\\claude.exe', 'False')
+PASS and leaves other programs called claude.exe alone 
+PASS the new server is up 
+PASS Hands.exe opens the app window 
+PASS only one of them 
+PASS it can have the focus Window(hwnd=1114844, exe='python.exe', title='Hands', cls='TkTopLevel')
+PASS it knows its own window Item(kind='Button', name='', value='', rect=(190, 234, 339, 275), password=False, exe='hands')
+PASS Claude is blocked: key Done: nothing.
+Stopped at key: Controlling Hands' own window is blocked. The user has to do that.
+<screen>
+Window: Hands (python.exe)
+[1] Button
+[2] Button
+[3] Button
+[4] Button
+[5] Button
+[6] Button
+
+PASS Claude is blocked: type Done: nothing.
+Stopped at type: Controlling Hands' own window is blocked. The user has to do that.
+<screen>
+Window: Hands (python.exe)
+No visible change.
+</screen>
+PASS Claude is blocked: scroll Done: nothing.
+Stopped at scroll: Controlling Hands' own window is blocked. The user has to do that.
+<screen>
+Window: Hands (python.exe)
+No visible change.
+</screen>
+PASS Claude is blocked: click Controlling Hands' own window is blocked. The user has to do that.
+PASS activity: Stop next to one job stops that one {"id": "9b55c5e557d6a8c7", "data": {"stop": "music"}}
+PASS my apps: a pick is saved {'apps': {'notes': 'Notepad'}, 'screen': 0, 'learn': True, 'screens': None, 'live': False, 'instant': True, 'talk': 'always'}
+PASS settings are saved {'apps': {'notes': 'Notepad'}, 'screen': 0, 'learn': True, 'screens': None, 'live': True, 'instant': True, 'talk': 'always'}
+PASS in the list of installed apps C:\Users\runneradmin\.local\bin\uvw.exe run --no-project --managed-python --python 3.12 python C:\Users\runneradmin\.hands\hands.py --uninstall
+downloads: [WindowsPath('C:/Users/runneradmin/AppData/Local/uv/cache/environments-v2/hands-1ec006c9bf37255e'), WindowsPath('C:/Users/runneradmin/.cache/huggingface/hub/blobs/fb/fbdbb36cc3abbe07a49292568b524d2749f5b4fc679a07c496c340a347c01718'), WindowsPath('C:/Users/runneradmin/.cache/huggingface/hub/models--Systran--faster-whisper-base.en')]
+PASS finds the downloads C:\Users\runneradmin\AppData\Local\uv\cache\environments-v2\hands-1ec006c9bf37255e
+PASS the uninstaller opens 
+PASS nothing goes until you say so 
+PASS waits for you to take it out of Claude 
+PASS uninstalled ('6s', False, False, [])
+PASS nothing is left running []
+PASS uv stays 
+PASS the folder stays gone 
+ALL PASSED

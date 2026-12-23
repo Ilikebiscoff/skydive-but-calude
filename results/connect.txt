@@ -1,0 +1,2 @@
+setup noticed the connection: True
+second run opens the app window: True

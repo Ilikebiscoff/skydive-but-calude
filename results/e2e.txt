@@ -1,0 +1,524 @@
+{'command': 'C:\\Users\\runneradmin\\.local\\bin\\uv.exe', 'env': {}, 'args': ['run', '--script', 'C:\\Users\\runneradmin\\.hands\\hands.py', '--mcp']}
+server up in 1.2s
+PASS tools 
+PASS bar opens by itself (132, 505, 891, 640)
+PASS stand-in Claude opens 
+PASS sees Notepad behind Claude 0.04s <screen>
+Window: m.txt - Notepad (notepad.exe)
+[1] Document Text Editor
+[2] Button Line up
+[3] Button Line down
+[4] Button Column left
+[5] Button Column right
+[6] Text Ln 1, Col 1
+[7] Text 100%
+[8] Te
+PASS types and saves 0.32s Done: typed 22 characters; pressed ctrl+s.
+<screen>
+Window: m.txt - Notepad (notepad.exe)
+Changed since last time:
+[1] Document Text Editor = 'milk, eggs £2 – café 🎉'
+[19] Text Ln 1, Col 24
+Gone: [6]
+
+PASS bar sends to Claude 'Use the Hands tools: open spotify and play jazz\n'
+PASS your window gets the focus back Window(hwnd=197172, exe='notepad.exe', title='m.txt - Notepad', cls='Notepad')
+PASS no mixing while busy ("Done: waited; pressed ctrl+a; typed 300 characters; pressed ctrl+s.\n<screen>\nWindow: *m.txt - Notepad (notepad.exe)\nChanged since last time:\n[1] Document Text Editor = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 'Use the Hands tools: open spotify and play jazz\nUse the Hands tools: second message\n', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')
+PASS stop works 1.0s Stopped by the user. Done before that: nothing.
+PASS new request clears stop Done: waited.
+<screen>
+Window: m.txt - Notepad (notepad.exe)
+Changed since last 
+PASS recovers after cancel 4.8s Done: waited.
+<screen>
+Window: m.txt - Notepad (notepad.exe)
+PASS send now: straight away, in the middle of a tool call 1.0s 'queued Use the Hands tools: second message\nnow Use the Hands tools: second message\nqueued Use the Hands tools: (I pressed Stop, so drop everything I asked for before this.) carry on\nnow Use the Hands tools: (I pressed Stop, so drop everything I asked for before this.) carry on\nqueued Use the Hands tools: and another thing\nnow Use the Hands tools: and another thing\n'
+  the dropped call: McpError: Request cancelled
+PASS send now: your window keeps the focus Window(hwnd=197172, exe='notepad.exe', title='m.txt - Notepad', cls='Notepad')
+PASS send now: the first thing carries on, and Claude is told ('kept going', "What you were doing before their new message carried on. Your earlier call without a job has ended: Done: waited; pressed ctrl+a; typed 10 characters; pressed ctrl+s. <screen>\nWindow: m.txt - Notepad (notepad.exe)\n[1] Document Text Editor = 'kept going'\n[2] Button Line up\n[3] Button Line down\n[4] Bu")
+PASS something separate, while Claude is busy, asks for another agent ked for before this.) carry on
+Use the Hands tools: do the first thing slowly
+Use the Hands tools: and another thing
+Use the Hands tools: do some more slowly
+Use the Hands tools: (Keep what you were doing going. This is separate, so do it at the same time, as its own job.) set a timer for 5 minutes
+
+PASS send now: only ever that button ['2026-12-23 21:44:56  Send now: pressed 1 of 1. Claude looked busy.', "2026-12-23 21:45:02  Send now: not found. Claude looked free. Buttons like it: ['Edit', 'Send now', 'Stop response']", '2026-12-23 21:45:02  Send now: pressed 1 of 1. Claude looked busy.']
+PASS send now: without a new message, dropping a call still stops it kept going
+PASS calculator 1.33s Done: opened Calculator; clicked 7; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[25] Text Running History
+[26] Text Memory
+[27] Text Result = '15'
+[64] Text 15
+
+PASS a run of clicks in one go 0.59s Done: clicked 9; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calcul <screen>
+[27] Text Result = '17'
+[65] Text 17
+</screen>
+PASS clicks where things are after the window moves <screen>
+[27] Text Result = '13'
+[66] Text 13
+</screen>
+PASS look: just the window ((228, 323), (1024, 768))
+PASS bar moves out of the way ((89, 160, 548, 205), (89, 653, 548, 698), "Done: clicked 7.\n<screen>\nWindow: Calculator (win32calc.exe)\nChanged since last time:\n[27] Text Result = '7'\n[67] Text 7\nGone: [66]\n</screen>")
+PASS show Showing 2 on screen for 4 seconds.
+PASS drawings are click-through 
+PASS look 0.04s
+PASS browser Done: opened https://example.com; found Example Domain.
+<screen>
+Window: Example Domain - Profile 1 - Microsoft​ Edge (msedge.exe)
+[93] Text Translate page from Russian?
+[94] Text Translate page from 
+  browsers: {'Firefox': 'C:\\Program Files\\Mozilla Firefox\\firefox.exe', 'Google Chrome': 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'Microsoft Edge': 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'} default: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+PASS my apps: opens the picked app Done: opened Calculator, their app for notes.
+<screen>
+Window: Calculator (win32calc.exe)
+[102] Text Running History
+[103] Text Memory
+[104] Text Result = '0'
+[105] Text 0
+[106] Button Memory clear
+[1
+PASS my apps: websites open in Firefox ('6.5s', 'firefox.exe', 'Done: opened https://example.com/?Fire; found Example Domain.\n<screen>\nWindow: Example Domain — Mozilla Firefox (firefox.exe)\n[141] MenuItem System\n[142] Button Minimize\n[143] Button Restore\n[144] Button Close\n[163] Tab Example Domain\n[146] Button Close tab\n[147] Button Open a new tab (Ctrl+T)\n[148]')
+PASS my apps: websites open in Google Chrome ('6.5s', 'chrome.exe', 'Done: opened https://example.com/?Goog; found Example Domain.\n<screen>\nWindow: Example Domain - Google Chrome (chrome.exe)\n[217] Button Minimize\n[218] Button Maximize\n[219] Button Close\n[220] Button Back\n[221] Button Forward\n[222] Button Reload\n[223] Button View site information\n[224] Edit Address a')
+PASS my apps: websites open in Microsoft Edge ('0.6s', 'msedge.exe', 'Done: opened https://example.com/?Micr; found Example Domain.\n<screen>\nWindow: Example Domain and 1 more page - Profile 1 - Microsoft\u200b Edge (msedge.exe)\n[271] Text Translate page from Russian?\n[272] Text Translate page from Russian?\n[245] Button Close\n[274] Text Translate to\n[275] ComboBox Translate')
+PASS terminal blocked Done: nothing.
+Stopped at type: Controlling windowsterminal.exe is blocked.
+<screen>
+Window: Adminis
+minimised -> None
+PASS use_screen 
+PASS pointing: knows what the mouse was on ('The user pointed at:\n<screen>\n[900001] Button 9, in Calculator (win32calc.exe)\n</screen>\nThe number works as `id` in do and show. The red ring in the picture is where the mouse was.', "r for 5 minutes\nUse the Hands tools: what's this (pointing)\n")
+PASS pointing: can click it Done: clicked 9.
+<screen>
+Window: Calculator (win32calc.exe)
+Changed since last time:
+[291] Text Result = '9'
+[328] Text 9
+Gone: [292]
+</screen>
+PASS pointing: won't click if it has moved Done: nothing.
+Stopped at click: What they pointed at has moved. Read the screen and find it by name.
+<screen>
+Window: Calculator (win32calc.exe)
+No visible change.
+</screen>
+PASS pointing: only when you say so They weren't pointing at anything. Ask what they mean, or use read_screen.
+  learned: <screen>
+Window: *Untitled - Notepad (notepad.exe)
+[387] Document Text Editor = 'my private words'
+[388] Button Line up
+[389] Button Line down
+[390] Button Column left
+[391] Button Column right
+[392] Text Ln 1, Col 17
+[393] Text 100%
+[394] Text Windows (CRLF)
+[395] Text UTF-8
+[396] MenuItem System
+[397] Button Minimize
+[398] Button Maximize
+[399] Button Close
+[400] MenuItem File
+[401] MenuItem Edit
+[402] MenuItem Format
+[403] MenuItem View
+[404] MenuItem Help
+Last time, these led to:
+File: New, New Window, Open..., Save, Save As..., Page Setup... (Size:, Source:, Portrait, Landscape, Left:), Print..., Exit
+</screen>
+PASS learning: next time it says what File opens, two steps ahead ('Done: clicked File.\n<screen>\nWindow: *Untitled - Notepad (notepad.exe)\nChanged since last time:\n[347] MenuItem New\n[348] MenuItem New Window\n[349] MenuItem Open...\n[350] MenuItem Save\n[351] MenuItem S', "Done: clicked File; clicked Page Setup....\n<screen>\nWindow: *Untitled - Notepad (notepad.exe)\nChanged since last time:\n[355] ComboBox Size: = 'Letter'\n[356] Button Open\n[357] ComboBox Source:\n[358] Button Open\n[359] Radio Portrait\n[360] Radio Landscape\n[361] Edit Left: = '0.75'\n[362] Edit Right: = '")
+PASS learning: nothing you wrote is kept {"notepad.exe": {"file": {"name": "File", "shows": ["New", "New Window", "Open...", "Save", "Save As...", "Page Setup...", "Print...", "Exit"], "odd": 0}, "page setup": {"name": "Page Setup...", "shows": ["Size:", "Source:", "Portrait", "Landscape", "Left:", "Right:", "Top:", "Bottom:", "Header:", "Footer:", "OK", "Cancel"], "odd": 0}}}
+  opening a menu: 0.40s the first time, 0.12s once it knows
+PASS learning: the whole run in one go ('0.93s', "Done: clicked File; clicked Page Setup...; clicked Landscape; clicked Cancel.\n<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[445] Document Text Editor = 'my private words'\n[446] Button Line up\n[447] Button Line down\n[448] Button Column left\n[449] Button Column right\n[450] Text Ln 1, Col 17\n[451")
+PASS waits: a pause ends when the window is ready ('1.3s', 'Done: opened *Untitled - Notepad; waited.\n<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[502] Document Text Editor ')
+PASS waits: and when a box has opened ('1.9s', "Done: pressed ctrl+p; waited.\n<screen>\nWindow: Print (notepad.exe)\n[520] ListItem Microsoft Print to PDF\n[521] Edit Status: = 'Ready'\n[522] Edit Location:\n[523] Edit Comment:\n[524] CheckBox Print to f")
+PASS waits: a delay you asked for is kept 3.3s
+PASS learning: off means off F-8
+[552] MenuItem System
+[553] Button Minimize
+[554] Button Maximize
+[555] Button Close
+[556] MenuItem File
+[557] MenuItem Edit
+[558] MenuItem Format
+[559] MenuItem View
+[560] MenuItem Help
+</screen>
+Job sums: Done: opened Calculator; clicked 9; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[1] Text Running History
+[2] Text Memory
+[3] Text Result = '17'
+[40] Text 17
+[5] Button Memory clear
+[6] Button Backspace
+[7] Button 7
+[8] Button 4
+[9] Button 1
+[10] Button 0
+[11] Button Memory recall
+[12] Button Clear entry
+[13] Button 8
+[14] Button 5
+[15] Button 2
+[16] Button Memory store
+[17] Button Clear
+[18] Button 9
+[19] Button 6
+[20] Button 3
+[21] Button Decimal separator
+[22] Button Memory add
+[23] Button Negate
+[24] Button Divide
+[25] Button Multiply
+[26] Button Subtract
+[27] Button Add
+[28] Button Memory subtract
+[29] Button Square root
+[30] Button Percentage
+[31] Button Reciprocal
+[32] Button Equals
+[33] MenuItem System
+[34] Button Minimize
+[35] Button Maximize
+[36] Button Close
+[37] MenuItem View
+[38] MenuItem Edit
+[39] MenuItem Help
+</screen> Job one: Done: opened Notepad; found Text Editor; typed 10 characters.
+<screen>
+Window: *Untitled - Notepad (notepad.exe)
+[1] Document Text Editor = 'first note'
+[2] Button Line up
+[3] Button Line down
+[4] Button Column left
+[5] Button Column right
+[19] Text Ln 1, Col 11
+[7] Text 100%
+[8] Text Windows (CRLF)
+[9] Text UTF-8
+[10] MenuItem System
+[11] Button Minimize
+[12] Button Maximize
+[13] Button Close
+[14] MenuItem File
+[15] MenuItem Edit
+[16] MenuItem Format
+[17] MenuItem View
+[18] MenuItem Help
+Last time, these led to:
+File: New, New Window, Open..., Save, Save As..., Page Setup... (Size:, Sour
+PASS jobs: three at once, each in its own window ('2.1s', {'sums': "<screen>\nWindow: Calculator (win32calc.exe)\n[1] Text Running History\n[2] Text Memory\n[3] Text Result = '17'\n[40] Text 17\n[5] Button Memory clear\n[6] Button Backspace\n[7] Button 7\n[8] Button 4\n[9] Button 1\n[10] Button 0\n[11] Button Memory recall\n[12] Button Cle", 'one': "<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[1] Document Text Editor = 'first note'\n[2] Button Line up\n[3] Button Line down\n[4] Button Column left\n[5] Button Column right\n[19] Text Ln 1, Col 11\n[7] Text 100%\n[8] Text Windows (CRLF)\n[9] Text UTF-8\n[10] M", 'two': "<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[1] Document Text Editor = 'second note'\n[2] Button Line up\n[3] Button Line down\n[4] Button Column left\n[5] Button Column right\n[19] Text Ln 1, Col 12\n[7] Text 100%\n[8] Text Windows (CRLF)\n[9] Text UTF-8\n[10] "})
+PASS jobs: carry on with one later {'one': "<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[1] Document Text Editor = 'first note and more'\n[2] Button Line up\n[3] Button Line down\n[4] Button Column left\n[5] Button Column right\n[20] Text Ln ", 'two': "<screen>\nWindow: *Untitled - Notepad (notepad.exe)\n[1] Document Text Editor = 'second note'\n[2] Button Line up\n[3] Button Line down\n[4] Button Column left\n[5] Button Column right\n[19] Text Ln 1, Col 1"}
+PASS jobs: separate agents overlap 3.4s
+PASS jobs: look brings its window forward Window(hwnd=393884, exe='win32calc.exe', title='Calculator', cls='CalcFrame')
+PASS jobs: follows its own window's pop-up box Done: pressed alt+f4; waited.
+<screen>
+Window: Notepad (notepad.exe)
+[20] Text Do you want to save changes to Untitled?
+[21] Button Save
+[22] Button Don't Save
+[23] Button Cancel
+[24] Button Close
+Last time, these led to:
+ctrl+p: Status:, Location:, Comment:, Print to file, Preferences, Find Printer..., All, Selection, Current Page, Pages:
+</screen>
+PASS jobs: Don't Save asks first, and No keeps your work (True, 'Done: nothing.\nStopped at click: The user declined this. Stop and ask what they want.\n<screen>\nWindow: Notepad (notepad.exe)\nNo visible change.\n</screen>', "<screen>\nWindow: Notepad (notepad.exe)\n[20] Text Do you want to save changes to Untitled?\n[21] Button Save\n[22] Button Don't Save\n[23] Button Cancel\n[24] Button Close\nLast time, these led to:\nctrl+p: Status:, Location:, Comment:, Print to file, Preferences, Find Printer..., All, Selection, Current P")
+PASS jobs: a closed window never spills into another job's ("Done: clicked Don't Save; waited.\n(Screen not read: This job's window has closed. Use open or url to carry on.)", "Done: nothing.\nStopped at type: This job's window has closed. Use open or url to carry on.\n(Screen not read: This job's window has closed. Use open or url to carry on.)")
+PASS jobs: terminal still blocked, the other job carries on Job cmd: Done: opened Command Prompt.
+Stopped at type: Controlling windowsterminal.exe is blocked.
+<screen>
+Window: Administrator: Command Prompt (windowsterminal.exe)
+[1] Tab Administrator: Command Prompt
+[2] Button Close Tab
+[3] SplitButton New Tab
+[4] Text Command Prompt
+[5] Button Vertical Small
+PASS jobs: stop stops them all ['Stopped by the user. Done before that: nothing.', 'Stopped by the user. Done before that: nothing.']
+PASS jobs: an idle job hears about the stop The user stopped this job. Do nothing more on it unless they've asked for it again since. If so, sta
+CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'lnk.ps1'], returncode=0, stdout='', stderr='')
+PASS launcher: a slow app doesn't hold up the others 5.5s Job sums: Done: opened Calculator; clicked 9; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[1] Text Running History
+[2] Text Memory
+[3] Text Result = '17'
+[4] Text 17
+[5] Button Memory clear
+[6] Button Backspace
+[7] Button 7
+[8] Button 4
+[9] Button 1
+[10] Butto inimize
+[35] Button Maximize
+[36] Button Close
+[37] MenuItem View
+[38] MenuItem Edit
+[39] MenuItem Help
+</screen> Job game: still going. Carry on with the others, then use read_screen or do with this job name: that waits for it, and says how it went.
+  the machine stood still at: [] of 0
+PASS launcher: opened in the end, and the picture is of it 8.1s Before this: Done: opened Minecraft Launcher.
+Now: Screenshot, 870x519. x and y from it work in do and show.
+PASS launcher: the job moves to the game Before this: Done: clicked PLAY; found Minecraft 1.21.4; found Singleplayer.
+Now: <screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[12] Words Minecraft
+[13] Words Singleplayer
+[14] Words Multiplayer
+[15] Words Quit Game
+</screen>
+Here's a picture of it, 870x519. x and y in do and 
+PASS launcher: reads the words in the game 6.0s Before this: Done: clicked PLAY; found Minecraft 1.21.4; found Singleplayer.
+Now: <screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[12] Words Minecraft
+[13] Words Singleplayer
+[14] Words Multiplayer
+[15] Words Quit Game
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+PASS launcher: a picture comes back with it ds Multiplayer
+[15] Words Quit Game
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+PASS launcher: the picture is of the game Screenshot, 870x519. x and y from it work in do and show.
+PASS launcher: a name that is not there 3.5s Done: nothing.
+Stopped at click: Nothing called "Nope" appeared.
+<screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by na
+PASS launcher: clicks in the game by name 1.4s Done: clicked Singleplayer; clicked Create New World; found Cancel.
+<screen>
+Window: Minecraft 1.21.4 (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[18] Words Create New World
+[20] Words Create New World
+[21] Words Cancel
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+PASS launcher: waits for words in the game 5.9s Done: clicked Create New World; found playing in the new world.
+<screen>
+Window: Minecraft 1.21.4 - Singleplayer (javaw.exe)
+It's a picture. These words were read from it, so a letter may be wrong. Click them by name, or anything else by x and y:
+[23] Words (playing in the new world)
+</screen>
+Here's a picture of it, 870x519. x and y in do and show now go by this one, so there's no need for look.
+PASS log: says when there were agents ["2026-12-23 21:45:25  scan: COMError: (-2147220991, 'An event was unable to invoke any of the subscribers', (None, None, None, 0, None))"]
+PASS launcher: a new world, all the way launcher window open
+clicked PLAY
+game window open
+clicked Singleplayer
+clicked Create New World
+clicked Create New World
+in a new world
+
+PASS bar sits on your screen (-124, 505, 635, 640)
+PASS Esc hides it 
+  open: focus {'mine': 64, 'win32calc.exe': 18}, mouse moved in 0 of 82
+PASS apart: app opens on Claude screen ('0.9s', 'Done: opened Calculator.\n<screen>\nWindow: Calculator (win32calc.exe)\n[561] Text ')
+PASS apart: you keep the focus mine.txt - Notepad
+PASS apart: calculator without touching your mouse ('0.4s', "focus {'mine': 56}, mouse moved in 0 of 56", "<screen>\nWindow: Calculator (win32calc.exe)\n[561] Text Running History\n[562] Text Memory\n[563] Text Result = '15'\n[600] Text 15\n[565] Button Memory clear\n[566] Button Backspace\n[567] Button 7\n[568] Button 4\n[569] Button 1\n[570] Button 0\n[571] Button Memory recall\n[572] Button Clear entry\n[573] Butto")
+  type: focus {'mine': 240}, mouse moved in 0 of 240 Done: typed 17 characters.
+<screen>
+Window: other.txt - Notepad (notepad.exe)
+[601] Document Text Editor = 'written by Claude'
+[602] Button Line up
+[603] Button Line down
+[604] Button Column left
+[605] Button Column right
+[606] Text Ln 1, Col 1
+[607] Text 100%
+[608] Text Windows (CRLF)
+[609] Text UT
+PASS apart: both type at once ('0123456789012345678901234567890123456789',)
+PASS apart: borrows, then gives back ("'written by Claude'", "focus {'mine': 196, 'notepad.exe': 16}, mouse moved in 0 of 212", 'Done: pressed ctrl+s.\n<screen>\nWindow: other.txt - Notepad (notepad.exe)\nNo visible change.\n</screen')
+PASS apart: menus ("focus {'mine': 86, 'notepad.exe': 45}, mouse moved in 35 of 131", "Done: clicked File; clicked Exit.\n<screen>\nWindow: Calculator (win32calc.exe)\n[627] Text Running History\n[628] Text Memory\n[629] Text Result = '15'\n[630] Text 15\n[631] Button Memory clear\n[632] Button")
+127.0.0.1 - - [23/Dec/2026 21:47:16] "GET /p.html HTTP/1.1" 200 -
+127.0.0.1 - - [23/Dec/2026 21:47:16] code 404, message File not found
+127.0.0.1 - - [23/Dec/2026 21:47:16] "GET /favicon.ico HTTP/1.1" 404 -
+PASS apart: browser opens ('1.4s', "focus {'mine': 125}, mouse moved in 0 of 125", 'Done: opened http://127.0.0.1:65160/p.html; found Form page.\n<screen>\nWindow: Form and 1 more page - Profile 1 - Microsoft\u200b Edge (msedge.exe)\n[666] Button Minimize\n[667] Button Maximize\n[668] Button C')
+  look: [('', (0, 720, 1024, 768)), ('Form and 1 more page - Profile 1 - Microsoft\u200b Edge', (538, 58, 1054, 710)), ('mine.txt - Notepad', (0, 0, 500, 400)), ('Calculator', (654, 222, 882, 545)), ('Administrator:  Hands test', (96, 104, 1140, 739))]
+PASS apart: web form ("focus {'mine': 127}, mouse moved in 0 of 127", "Done: clicked Your name; typed 3 characters; clicked Greet.\n<screen>\nWindow: Form and 1 more page - Profile 1 - Microsoft\u200b Edge (msedge.exe)\nChanged since last time:\n[687] Edit Your name = 'Sam'\n[692]")
+PASS apart: Enter on a web page ("focus {'mine': 78}, mouse moved in 0 of 78",)
+127.0.0.1 - - [23/Dec/2026 21:47:19] "GET /p.html HTTP/1.1" 200 -
+  asked: True
+PASS apart: Tab to Buy now still asks Done: nothing.
+Stopped at key: The user declined this. Stop and ask what they want.
+<screen>
+Window: Pay and 1 more page - Profile 1 - Microsoft​ Edge (msedge.exe)
+Changed since last time:
+[716] Tab P
+PASS apart: password refused Done: clicked Secret.
+Stopped at type: That's a password field. The user has to type it.
+<screen>
+Window: Pay and 1 more page - Profile 1 - Microsoft​ Edge (msedge.exe)
+No visible change.
+</screen>
+PASS deleting files always asks [(True, 'Done: clicked essay.docx.\nStopped at key: The user declined this. Stop and ask what they want.\n<screen>\nWindow: del_test - File Explorer (explorer.exe)\n[717] Text 1 item\n[778] Text 1 item selected 1 bytes\n[718] Radio Det'), (True, 'Done: clicked essay.docx.\nStopped at type: The user declined this. Stop and ask what they want.\n<screen>\nWindow: del_test - File Explorer (explorer.exe)\nNo visible change.\n</screen>')]
+127.0.0.1 - - [23/Dec/2026 21:47:31] "GET /q.html HTTP/1.1" 200 -
+  scroll: focus {'mine': 19}, mouse moved in 0 of 19 Done: scrolled down.
+<screen>
+Window: Pay and 1 more page - Profile 1 - Microsoft​ Edge (msedge.exe)
+[779] Button Minimize
+[780] Button Maximize
+[781] Button Back
+[782] Button Refresh
+[783] Button View site information
+[784] Edit Address and search bar = '127.0.0.1:65160/p.html'
+[785] Button Add thi
+  jobs: 2.4s focus {'mine': 156, 'notepad.exe': 60}, mouse moved in 0 of 216 Job sums: Done: opened Calculator; clicked 6; clicked Add; clicked 8; clicked Equals.
+<screen>
+Window: Calculator (win32calc.exe)
+[41] Text Running History
+[42] Text Memory
+[43] Text Result = '14'
+[80] Text 14
+[45] Button Memory clear
+[46] Button Backspace
+[47] Button 7
+[48] Button 4
+[49] Button 1
+[50] Button 0
+[51] Button Memory recall
+[52] Button Clear entry
+[53] Button 8
+[54] Button 5
+[55] Button 2
+[56] Button Memory store
+[57] Button Clear
+[58] Button 9
+[59] Button 6
+[60] Button 3
+[61] Button Decimal separator
+[62] Button Memory add
+[63] Button Negate
+[64] Button Divide
+[65] Button Multiply
+[66] Button Subtract
+[67] Button Add
+[68] Button Memory subtract
+[69] Button Square root
+[70] Button Percentage
+[71] Button Reciprocal
+[72] Button Equals
+[73] MenuItem System
+[74] Button Minimize
+[75] Button Maximize
+[76] Button Close
+[77] MenuItem View
+[78] MenuItem Edit
+[79] MenuItem Help
+</screen> Job note: Done: opened Notepad; found Text Editor; typed 9 characters.
+<screen>
+Window: Untitled - Notepad (notepad.exe)
+[1] Document Text Editor = 'jobs note'
+[2] Button Line up
+[3] Button Line down
+[4] Button Column left
+[5] Button Column right
+[6] Text Ln 1, Col 1
+[7] Text 100%
+[8] Text Windows (CRLF)
+[9] Text UTF-8
+[10] MenuItem System
+[11] Button Minimize
+[12] Button Maximize
+[13] Button Close
+[14] MenuItem File
+[15] MenuItem Edit
+[16] MenuItem Format
+[17] MenuItem View
+[18] MenuItem Help
+Last time, these led to:
+File: New, New Window, Open..., Save, Save As..., Page Setup... (Size:, 
+PASS apart: three jobs at once {'sums': "<screen>\nWindow: Calculator (win32calc.exe)\n[41] Text Running History\n[42] Text Memory\n[43] Text Result = '14'\n[80] Text 14\n[45] Button Memory clear\n[46] Button Backspace\n[47] Button 7\n[48] Button 4\n[49] Button 1\n[50] Button 0\n[51] Button Memory recall\n[52] Bu", 'note': "<screen>\nWindow: Untitled - Notepad (notepad.exe)\n[1] Document Text Editor = 'jobs note'\n[2] Button Line up\n[3] Button Line down\n[4] Button Column left\n[5] Button Column right\n[6] Text Ln 1, Col 1\n[7] Text 100%\n[8] Text Windows (CRLF)\n[9] Text UTF-8\n[10] MenuI", 'web': "<screen>\nWindow: Form - Profile 1 - Microsoft\u200b Edge (msedge.exe)\n[1] Button Minimize\n[2] Button Maximize\n[3] Button Back\n[4] Button Refresh\n[5] Button View site information\n[6] Edit Address and search bar = '127.0.0.1:65160/q.html'\n[7] Button Add this page to "}
+PASS apart: jobs leave your window alone Window(hwnd=459440, exe='notepad.exe', title='mine.txt - Notepad', cls='Notepad')
+PASS cursors: one for each job, on the thing it clicked ([(691, 416), (563, 88)], (690, 415))
+PASS cursors: click straight through, and hidden from Claude ([('win32calc.exe', '7'), ('notepad.exe', 'Text Editor')], [17, 17])
+PASS cursors: never take your focus or mouse focus {'mine': 350}, mouse moved in 0 of 350
+PASS cursors: gone once each job has finished 
+PASS activity: stop one job and the other carries on (True, (False, True), 'Job sums: Stopped by the user. Done before that: nothing. Job note: Done: waited; scrolled up.\n<screen>\nWindow: Untitled - Notepad (notepad.exe)\nNo visible change.\n</screen>')
+PASS activity: lists what Claude is doing {'game': {'slot': 2, 'n': 19, 'text': 'Done: found playing in the new world', 'busy': False, 'at': 1798062417.3120131, 'hidden': False, 'x': 495, 'y': 241}, 'Claude': {'slot': 0, 'n': 62, 'x': 603, 'y': 249, 'text': 'Done: waited', 'busy': False, 'at': 1798062464.5396101, 'hidden': False}, 'note': {'slot': 3, 'n': 12, 'text': 'Done: scrolled up', 'busy': False, 'at': 1798062464.1451209, 'hidden': False, 'x': 562, 'y': 87}, 'web': {'slot': 5, 'n': 9, 'text': 'Done: clicked Greet', 'busy': False, 'at': 1798062453.5061002, 'hidden': False, 'x': 780, 'y': 235}}
+PASS cursors: back while they work Done: opened Calculator.
+<screen>
+Window: Calculator (win32calc.exe)
+[1] Text Running History
+[2] Text Memory
+[3] Text Result = '7'
+[4] Text 7
+[5] Button Memory clear
+[6] Button Backspace
+[7] Button 7
+PASS cursors: gone when you press Stop 
+PASS cursors: every job was told about the stop ['Stopped by the user. Do nothing more until they ask for something new.', 'Stopped by the user. Do nothing more until they ask for something new.', "The user stopped this job. Do nothing more on it unless they've asked for it again since. If so, start it again with open or url."]
+PASS apart: five jobs, round 1 ('3.9s', Window(hwnd=459440, exe='notepad.exe', title='mine.txt - Notepad', cls='Notepad'), '0123456789012345678901234567890123456789', {'n0': "nt Text Editor = 'round 0 note 0 end 0'\n[2] Button Line up\n[3] Button Line down\n[4] Button", 'n1': "nt Text Editor = 'round 0 note 1 end 1'\n[2] Button Line up\n[3] Button Line down\n[4] Button", 'n2': "nt Text Editor = 'round 0 note 2 end 2'\n[2] Button Line up\n[3] Button Line down\n[4] Button", 'n3': "nt Text Editor = 'round 0 note 3 end 3'\n[2] Button Line up\n[3] Button Line down\n[4] Button", 'sums': " History\n[2] Text Memory\n[3] Text Result = '13'\n[40] Text 13\n[5] Button Memory clear\n[6] B"})
+PASS apart: five jobs, round 2 ('3.8s', Window(hwnd=459440, exe='notepad.exe', title='mine.txt - Notepad', cls='Notepad'), '0123456789012345678901234567890123456789', {'n0': "ent Text Editor = 'round 1 note 0 end 0'\n[20] Button Line up\n[21] Button Line down\n[22] Bu", 'n1': "ent Text Editor = 'round 1 note 1 end 1'\n[20] Button Line up\n[21] Button Line down\n[22] Bu", 'n2': "ent Text Editor = 'round 1 note 2 end 2'\n[20] Button Line up\n[21] Button Line down\n[22] Bu", 'n3': "ent Text Editor = 'round 1 note 3 end 3'\n[20] Button Line up\n[21] Button Line down\n[22] Bu", 'sums': "g History\n[42] Text Memory\n[43] Text Result = '14'\n[80] Text 14\n[45] Button Memory clear\n["})
+PASS apart: five jobs, round 3 ('3.8s', Window(hwnd=459440, exe='notepad.exe', title='mine.txt - Notepad', cls='Notepad'), '0123456789012345678901234567890123456789', {'n0': "ent Text Editor = 'round 2 note 0 end 0'\n[38] Button Line up\n[39] Button Line down\n[40] Bu", 'n1': "ent Text Editor = 'round 2 note 1 end 1'\n[38] Button Line up\n[39] Button Line down\n[40] Bu", 'n2': "ent Text Editor = 'round 2 note 2 end 2'\n[38] Button Line up\n[39] Button Line down\n[40] Bu", 'n3': "ent Text Editor = 'round 2 note 3 end 3'\n[38] Button Line up\n[39] Button Line down\n[40] Bu", 'sums': "g History\n[82] Text Memory\n[83] Text Result = '15'\n[120] Text 15\n[85] Button Memory clear\n"})
+127.0.0.1 - - [23/Dec/2026 21:48:03] "GET /q.html HTTP/1.1" 304 -
+PASS apart: closing its browser window never moves it to another ("Done: nothing.\nStopped at scroll: This job's window has closed. Use open or url to carry on.\n(Screen not read: This job's window has closed. Use open or url to carry on.)", ['', 'mine.txt - Notepad', 'Calculator', 'Untitled - Notepad', 'Untitled - Notepad', 'Untitled - Notepad', 'Untitled - Notepad', 'Form - Profile 1 - Microsoft\u200b Edge'])
+127.0.0.1 - - [23/Dec/2026 21:48:06] "GET /q.html?pay HTTP/1.1" 200 -
+PASS apart: a job still asks before Buy now Job web: Done: opened http://127.0.0.1:65160/q.html?pay; found Pay page.
+Stopped at click: The user declined this. Stop and ask what they want.
+<screen>
+Window: Pay - Profile 1 - Microsoft​ Edge (msedge.exe)
+[23] Button Minimize
+[24] Button Maximize
+[25] Button Close
+[26] Button Back
+[27] Button Refresh
+[28] Button View site information
+[29] Edit Address and search bar = '127.0.0.1:65160/q.html?pay'
+[30] Button Add this page to favorites (Ctrl+D)
+[31] Button Favorites
+[32] Button Profile 1 Profi
+PASS bar closes after Claude 0s
+PASS while I talk: starts before you finish {'Open Notepad.': (1.9, True, 'strip'), 'Type hello. And save it.': (3.6, True, 'strip'), 'Then close it.': (5.5, True, 'strip')}
+PASS while I talk: the rest goes too, though Claude is still busy ({'Open Notepad.': (1.9, True, 'strip'), 'Type hello. And save it.': (3.6, True, 'strip'), 'Then close it.': (5.5, True, 'strip')}, 'queued Use the Hands tools: Type hello. And save it.\nnow Use the Hands tools: Type hello. And save it.\nqueued Use the Hands tools: Then close it.\nnow Use the Hands tools: Then close it.\n')
+invalid command name "1714465613568check"
+    while executing
+"1714465613568check"
+    ("after" script)
+invalid command name "1714466205120pump"
+    while executing
+"1714466205120pump"
+    ("after" script)
+speech model load 3.1s
+PASS speech ['Open Spotify', 'And play some jazz.', 'Then turn the volume down a little bit.']
+invalid command name "1714466149312pump"
+    while executing
+"1714466149312pump"
+    ("after" script)
+invalid command name "1714466152640check"
+    while executing
+"1714466152640check"
+    ("after" script)
+  heard: [(6.6, 'Use the Hands tools: Open Notepad.'), (8.4, 'Use the Hands tools: Type a shopping list with milk and eggs. Then add bread to the list.'), (11.1, 'Use the Hands tools: (Keep what you were doing going. This is separate, so do it at the same time, as its own job.) After that, open the calculator.'), (13.6, 'Use the Hands tools: And work out 12 times 9.')] {'talking ends': 12.7, 'mic off': 19.1}
+PASS out loud: starts while you are still talking [(6.6, 'Use the Hands tools: Open Notepad.')]
+PASS out loud: nothing lost use the hands tools: open notepad. use the hands tools: type a shopping list with milk and eggs. then add bread to the list. use the hands tools: (keep what you were doing going. this is separate, so do it at the same time, as its own job.) after that, open the calculator. use the hands tools: and work out 12 times 9.
+PASS out loud: the mic turns itself off {'talking ends': 12.7, 'mic off': 19.1}
+invalid command name "1714619385920pump"
+    while executing
+"1714619385920pump"
+    ("after" script)
+invalid command name "1714619616640check"
+    while executing
+"1714619616640check"
+    ("after" script)
+  one breath: [(7.4, 'Use the Hands tools: (Already done: Open Notepad.) and then find a recipe for pancakes with blueberries and maple syrup for six people.')] {'start': 1798062543.006087, 'notepad opens': 3.1, 'talking ends': 5.5, 'mic off': 6.7} listening ahead takes 0.83 s
+PASS instant: opens Notepad itself {'start': 1798062543.006087, 'notepad opens': 3.1, 'talking ends': 5.5, 'mic off': 6.7}
+PASS instant: Claude gets the rest, and knows [(7.4, 'Use the Hands tools: (Already done: Open Notepad.) and then find a recipe for pancakes with blueberries and maple syrup for six people.')]
+invalid command name "1714638037824pump"
+    while executing
+"1714638037824pump"
+    ("after" script)
+PASS instant: opens and clicks open 0.45s, 4 clicks 0.73s True [True, True, True, True]
+PASS instant: volume key 0.04s
+PASS instant: won't guess 
+ALL PASSED

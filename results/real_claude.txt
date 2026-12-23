@@ -1,0 +1,35 @@
+not among 173 apps
+in the Start menu as: None
+C:\Users\runneradmin\AppData\Local\AnthropicClaude\claude.exe
+C:\Users\runneradmin\AppData\Local\AnthropicClaude\app-19.39161.7\claude.exe
+C:\Users\runneradmin\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Anthropic\Claude.lnk
+
+Name   AppID                              
+----   -----                              
+Claude com.squirrel.AnthropicClaude.claude
+
+
+
+starting: ['C:\\Users\\runneradmin\\AppData\\Local\\AnthropicClaude\\claude.exe']
+Hands finds its window: True
+window: Window(hwnd=196734, exe='explorer.exe', title='', cls='Shell_TrayWnd') (0, 720, 1024, 768)
+window: Window(hwnd=1049122, exe='claude.exe', title='Claude', cls='Chrome_WidgetWin_1') (204, 60, 820, 668)
+window: Window(hwnd=983144, exe='notepad.exe', title='beside.txt - Notepad', cls='Notepad') (530, 20, 1000, 420)
+window: Window(hwnd=1573586, exe='win32calc.exe', title='Calculator', cls='CalcFrame') (130, 0, 358, 323)
+window: Window(hwnd=1835030, exe='notepad.exe', title='Untitled - Notepad', cls='Notepad') (530, 20, 1000, 420)
+window: Window(hwnd=197292, exe='windowsterminal.exe', title='Administrator:  Hands test', cls='CASCADIA_HOSTING_WINDOW_CLASS') (96, 104, 1140, 739)
+window: Window(hwnd=131582, exe='openconsole.exe', title='', cls='PseudoConsoleWindow') (0, 0, 0, 0)
+window: Window(hwnd=131418, exe='windowsterminal.exe', title='C:\\ProgramData\\GitHub\\HostedComputeAgent\\hosted-compute-agent', cls='CASCADIA_HOSTING_WINDOW_CLASS') (18, 26, 1062, 661)
+window: Window(hwnd=197280, exe='cmd.exe', title='', cls='PseudoConsoleWindow') (0, 0, 0, 0)
+window: Window(hwnd=65718, exe='explorer.exe', title='Program Manager', cls='Progman') (0, 0, 1024, 768)
+   Button 'Minimize'
+   Button 'Maximize'
+   Button 'Close'
+   Document ''
+   Document 'Sign in or create an account | Claude.ai'
+   Text 'Claude for Windows'
+   Text 'The fastest way to talk with Claude'
+   Button 'Get started'
+   Button 'Menu'
+message box: None  busy: False
+in the Start menu now as: Claude

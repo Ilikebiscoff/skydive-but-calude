@@ -1,0 +1,105 @@
+
+   - 
+                                                                                                                        
+
+  ███████▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  1024 KB / 4.11 MB
+  ██████████████▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  2.00 MB / 4.11 MB
+  █████████████████████▒▒▒▒▒▒▒▒▒  3.00 MB / 4.11 MB
+  █████████████████████████████▒  4.00 MB / 4.11 MB
+  ██████████████████████████████  4.11 MB / 4.11 MB
+                                                                                                                        
+
+  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  0%
+  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  0%
+  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  1%
+  ████████████████████▒▒▒▒▒▒▒▒▒▒  67%
+  ███████████████████████▒▒▒▒▒▒▒  77%
+  █████████████████████████▒▒▒▒▒  85%
+  ███████████████████████████▒▒▒  93%
+  ███████████████████████████▒▒▒  93%
+  ██████████████████████████████  100%
+                                                                                                                        
+The `msstore` source requires that you view the following agreements before using.
+Terms of Transaction: https://aka.ms/microsoft-store-terms-of-transaction
+The source requires the current machine's 2-letter geographic region to be sent to the backend service to function properly (ex. "US").
+
+
+   - 
+                                                                                                                        
+Found Claude [Anthropic.Claude] Version 19.39161.7
+This application is licensed to you by its owner.
+Microsoft is not responsible for, nor does it grant any licenses to, third-party packages.
+Downloading https://downloads.claude.ai/releases/win32/x64/19.39161.7/Claude-8886f361d995f1da5d3c7526d77094a0002371a4.exe
+
+   - 
+   \ 
+   | 
+   / 
+                                                                                                                        
+
+  ███████▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒  71.0 MB /  283 MB
+  █████████████████▒▒▒▒▒▒▒▒▒▒▒▒▒   166 MB /  283 MB
+  ████████████████████████████▒▒   271 MB /  283 MB
+  ██████████████████████████████   283 MB /  283 MB
+Successfully verified installer hash
+Starting package install...
+
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+   \ 
+   | 
+   / 
+   - 
+                                                                                                                        
+Successfully installed

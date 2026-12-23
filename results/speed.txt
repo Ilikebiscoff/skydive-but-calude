@@ -1,0 +1,14 @@
+== VERSION = "2.20"
+from your last word to Claude getting it: 1.56s  (1.57, 1.50, 1.57, 1.56)
+typing it into Claude: 0.34s  (0.33, 0.33, 0.36, 0.34)
+  got: ['Use the Hands tools: Open Spotify and play some jazz. Then turn the volume down a little bit.', 'Use the Hands tools: open notepad and write hello']
+clicking something by part of its name: 0.59s  (0.59, 0.59, 0.60, 0.57, 0.58) Done: clicked Memory recall. <screen> Wi
+four clicks: 0.58s  (0.55, 0.55, 0.64, 0.58, 0.59) Done: clicked 7; clicked Add; clicked 8; clicked Equals. <sc
+a click in a game that never stops moving, and a 3s pause: 2.22s  (3.19, 2.26, 2.12, 2.23, 2.20, 1.94) []
+== VERSION = "2.21"
+from your last word to Claude getting it: 1.56s  (1.55, 1.76, 1.57, 1.56)
+typing it into Claude: 0.34s  (0.33, 0.35, 0.33, 0.35)
+  got: ['Use the Hands tools: Open Spotify and play some jazz. Then turn the volume down a little bit.', 'Use the Hands tools: open notepad and write hello']
+clicking something by part of its name: 0.62s  (0.62, 0.63, 0.57, 0.59, 0.62) Done: clicked Memory recall. <screen> Wi
+four clicks: 0.57s  (0.59, 0.57, 0.54, 0.57, 0.55) Done: clicked 7; clicked Add; clicked 8; clicked Equals. <sc
+a click in a game that never stops moving, and a 3s pause: 2.20s  (3.53, 2.21, 2.20, 2.12, 2.17, 2.24) []
