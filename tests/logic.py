@@ -1188,7 +1188,7 @@ def through_mcp():
     d,m=box; asyncio.run(talk(d,m))
 h.post(h.CONTROL,'go'); through_mcp(); print('mcp ok')
 # faster: when to send, and when to accept a looser name
-assert h.patience('Open Spotify.')<h.patience('Open the')==h.SEND_AFTER
+assert h.patience('Open Spotify.')<h.patience('and turn it down')==h.SEND_AFTER<h.patience('Open the')
 e=h.Ears(h.Shared()); e.model=1; e.load=lambda: None; e.transcribe=lambda a: 'Hi there.'; e.s.last_speech=5.0; e.s.transcribing=1; e.jobs.put((0,None,True)); threading.Thread(target=e.work,daemon=True).start(); time.sleep(.2)
 assert e.s.last_speech==5.0 and e.s.transcribing==0 and e.s.ui.get_nowait()==('heard','Hi there.')      # turning speech into text no longer restarts the wait
 f=Fake(); hd=h.Hands(f,h.Shared()); f.items=[I('Button','Play jazz',rect=(0,0,9,9))]; t=time.time(); assert hd.find('Play').name=='Play jazz' and .25<time.time()-t<.6
