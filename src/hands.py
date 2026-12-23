@@ -2118,6 +2118,17 @@ class PC:
         under = self.u.GetAncestor(self.u.WindowFromPoint(self.w.POINT(int(x), int(y))) or 0, 2)
         return bool(under) and under != hwnd and self.pid(under) != self.pid(hwnd) and self.pid(under) not in self.ours()
 
+    def lift(self, hwnd, on):
+        """Put a window above a game that stays on top of everything, and back. An app like Claude switches itself off
+        while it's completely covered: it can't be read then, or typed into."""
+        if on and self.u.GetWindowLongW(hwnd, -20) & 8:
+            return False  # it's always on top already
+        self.u.SetWindowPos(hwnd, self.w.HWND(-1 if on else -2), 0, 0, 0, 0, 0x0013)
+        if on:
+            log("Claude was behind a full-screen game, so it's on top for a moment")
+            time.sleep(0.15)
+        return True
+
     def dodge(self, x, y):
         """Move the voice bar to the other end of its screen if it covers this point."""
         bar = self.bar()
@@ -5596,6 +5607,16 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     pc.focus(hwnd)
     if pc.u.GetForegroundWindow() != hwnd:
         raise Refused("Couldn't bring the Claude app to the front.")
+    l, t, r, b = pc.rect(hwnd)
+    lifted = pc.covered(hwnd, (l + r) // 2, (t + b) // 2) and pc.lift(hwnd, True)
+    try:
+        return _type_into(pc, hwnd, text, wanted, ready, lifted)
+    finally:
+        if lifted:
+            pc.lift(hwnd, False)
+
+
+def _type_into(pc, hwnd, text, wanted, ready, lifted):
     # (your window and mouse are put back afterwards, by the caller)
     _, t, _, b = pc.rect(hwnd)
     seen, end = pc.scan(hwnd), time.time() + 4
@@ -5604,13 +5625,13 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
         seen = pc.scan(hwnd)
     if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
-        if pc.covered(hwnd, *box.centre):  # by a game that stays on top of everything: a click would land in the game
-            box.el.SetFocus()
-            log("Claude is behind a game, so typing there without a click")
-        else:
-            pc.mouse(*box.centre, "left", False, False, None)
+        if pc.covered(hwnd, *box.centre):  # a click would land in the game
+            raise Refused("A game is covering the Claude app.")
+        pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:
+        if lifted:
+            raise Refused("Couldn't find Claude's message box behind the game.")
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:
