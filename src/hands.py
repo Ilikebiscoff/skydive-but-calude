@@ -5184,6 +5184,7 @@ class Bar:
 
     game = heard_key = 0.0  # when you last talked over a full-screen game, and when hooks() last saw Ctrl+Alt+H
     hidden = False          # did only Windows see the last one?
+    woken = frozenset()     # the Claude app's windows that have been read while you could see them
 
     def summon(self, talk=True):
         """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
@@ -5531,6 +5532,21 @@ class Bar:
                 self.send_now = False
             self.send(text)
 
+    def _wake_claude(self):
+        """The Claude app only lists what's in it once it has been read while you can see it. So read it once, early:
+        behind a full-screen game would be too late."""
+        try:
+            pc = self.pc
+            if any(pc.u.IsWindow(h) for h in self.woken) or len(self.woken) > 9:
+                return
+            hwnd = claude_window(pc)
+            if hwnd and not pc.u.IsIconic(hwnd):
+                l, t, r, b = pc.rect(hwnd)
+                if not pc.covered(hwnd, (l + r) // 2, (t + b) // 2) and lowest_box(pc.scan(hwnd), b - t):
+                    self.woken = {*self.woken, hwnd}
+        except Exception as e:
+            log(f"wake: {type(e).__name__}: {e}")
+
     def check(self):
         """Once a second: a lost mic, a screen changed by Claude, or Claude itself closing."""
         try:
@@ -5540,6 +5556,8 @@ class Bar:
             self.pick_screen(saved_screen(), quiet=True)
             self.catch_up()
             self.ticks = getattr(self, "ticks", 0) + 1
+            if self.ticks % 4 == 0 and self.pc and sys.platform == "win32" and (not self.sending or self.sending.done()):
+                self.pool.submit(self._wake_claude)
             idle = not self.mode and not self.ears.on and (not self.sending or self.sending.done())
             if self.ticks % 10 == 0 and idle:
                 if version_of(Path(__file__).read_text(encoding="utf-8")) > version_of(f'VERSION = "{VERSION}"'):
@@ -5620,10 +5638,10 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
             pc.lift(hwnd, False)
 
 
-def _type_into(pc, hwnd, text, wanted, ready, lifted):
+def _type_into(pc, hwnd, text, wanted, ready, lifted, nudged=False):
     # (your window and mouse are put back afterwards, by the caller)
     _, t, _, b = pc.rect(hwnd)
-    seen, end = pc.scan(hwnd), time.time() + 4
+    seen, end = pc.scan(hwnd), time.time() + (2 if lifted and not nudged else 4)
     while not (box := lowest_box(seen, b - t)) and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
         seen = pc.scan(hwnd)
@@ -5634,6 +5652,13 @@ def _type_into(pc, hwnd, text, wanted, ready, lifted):
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:
+        if lifted and not nudged:  # it hasn't been read since it opened, and that only works once it's really showing
+            for how in (6, 9):  # minimise, and back
+                pc.u.ShowWindow(hwnd, how)
+                time.sleep(0.4)
+            pc.warmed.clear()
+            pc.focus(hwnd)
+            return _type_into(pc, hwnd, text, wanted, ready, lifted, True)
         if lifted:
             raise Refused("Couldn't find Claude's message box behind the game.")
         log("no message box found, typing anyway")

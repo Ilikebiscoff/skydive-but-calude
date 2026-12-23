@@ -28,12 +28,13 @@ def spy(name, real):
     return f
 h.PC.focus, h.PC.mouse = spy('focus', real_focus), spy('mouse', real_mouse)
 b = h.Bar(); b.alone = -999; b.chime = rang.append
+if sys.argv[2] == 'cold': b._wake_claude = lambda: None
 front = lambda: pc.u.GetForegroundWindow()
 def press(k): pc.key(['ctrl', 'alt'], k)
 def play():
     try:
-        time.sleep(4)
-        if sys.argv[2] == 'warm': c = h.claude_window(pc); print('log: warm', [i.kind for i in pc.scan(c)], [i.kind for i in b.pc.scan(c)] if 0 else '')
+        time.sleep(9)
+        print('log: woken', b.woken)
         if sys.argv[2] == 'nogame': time.sleep(1); print('log: plain', h.type_into_claude(pc, 'hello there'), repr(sent.read_text()))
         ok('an ordinary desktop is no game', b.playing() is None)
         subprocess.Popen([str(exe)]); end = time.time() + 15; g = None
