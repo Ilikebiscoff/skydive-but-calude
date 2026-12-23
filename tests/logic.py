@@ -825,6 +825,35 @@ b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.entry=type('E',(),{'delete':lambda *a:
 b.trail=[]; b.send("What's this?"); assert b.sending==[]; h.save_settings(pointing=True); b.send("What's this?"); assert b.sending==[(7,7)]; b.send('Open Notepad.'); assert b.sending==[]
 assert 'Button Play' in sv.call('pointed_at',{})[0]; said=[]; b.tell=said.append; b.switch_pointing(); assert not h.points() and 'off' in said[0]; b.switch_pointing(); assert h.points() and 'is on' in said[1]
 # what Claude gets: the hint only when it's surely more than one thing, and never anything from the screen
+# sending from a full-screen game: Claude is put on top while it's typed into, and never typed into blind
+class Under:
+    """A Claude app behind a game. `wakes`: does it list its message box after being minimised and put back?"""
+    def __init__(s,wakes,listed=False,behind=True): s.wakes,s.listed,s.behind,s.did,s.warmed,s.over_it=wakes,listed,behind,[],{},'game.exe'; s.u=s
+    def GetForegroundWindow(s): return 7
+    def IsWindow(s,w): return w==7
+    def IsIconic(s,w): return False
+    def ShowWindow(s,w,how): s.did.append(('show',how)); s.listed=s.listed or (how==9 and s.wakes)
+    def focus(s,w): pass
+    def rect(s,w): return (0,0,800,600)
+    def covered(s,w,x,y): return s.behind
+    def lift(s,w,on): s.did.append(('lift',on)); s.behind=not on; return True
+    def scan(s,w): return ['box'] if s.listed else []
+    def answers(s,*a): return False
+    def dodge(s,*a): pass
+    def mouse(s,*a): s.did.append('click')
+    def type(s,t): s.did.append(t)
+    def key(s,m,k): s.did.append(k)
+real=h.claude_window,h.lowest_box; h.claude_window=lambda pc: 7; h.lowest_box=lambda seen,tall: types.SimpleNamespace(centre=(5,5)) if seen else None
+p=Under(False,listed=True); assert h.type_into_claude(p,'hi') and p.did==[('lift',True),'click','hi','enter',('lift',False)],p.did
+p=Under(True); assert h.type_into_claude(p,'hi') and p.did==[('lift',True),('show',6),('show',9),'click','hi','enter',('lift',False)],p.did
+p=Under(False)
+try: h.type_into_claude(p,'hi'); assert 0
+except h.Refused: assert p.did==[('lift',True),('show',6),('show',9),('lift',False)],p.did
+p=Under(False,listed=True,behind=False); assert h.type_into_claude(p,'hi') and p.did==['click','hi','enter'],p.did
+b=h.Bar.__new__(h.Bar); b.pc=Under(False); b._wake_claude(); assert not b.woken and not b.wakes   # behind the game: leave it
+b.pc=Under(False,behind=False); [b._wake_claude() for _ in range(9)]; assert b.wakes==5 and b.wake_at>time.time()+50   # nothing to find: slow down
+b.wake_at=0; b.pc.listed=True; b._wake_claude(); assert b.woken=={7} and not b.wakes
+h.claude_window,h.lowest_box=real
 sent=[]; real=h.type_into_claude; h.type_into_claude=lambda pc,text,*a: sent.append(text); b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.turn=L(); b.send_no=1; b._notice=lambda s: bool(s); b._my_turn=lambda n: True; b.order=lambda *a: True
 b.pc=type('P',(),{'apps':None,'w':type('W',(),{'POINT':lambda *a: type('S',(),{'x':0,'y':0})()}),'c':type('C',(),{'byref':lambda *a:0}),'u':type('U',(),{'GetForegroundWindow':lambda *a:0,'GetCursorPos':lambda *a:0,'IsWindow':lambda *a:0})(),'mouse':lambda *a:0,'pid':lambda *a:0,'ours':lambda *a:()})()
 b._send('open spotify and play jazz',None,1); b._send('open spotify and load up minecraft',None,1,'(Already done: mute.) ',[(1,1)]); h.type_into_claude=real
@@ -912,6 +941,7 @@ class App_:
         if k=='enter':
             t,s.typed=s.typed.removeprefix(h.ASK),''; s.did.append(('enter',t)); (s.queue if s.busy else s.got).append(t); s.hook('enter')
         elif k=='delete': s.typed=''
+    def covered(s,*a): return False
     def scan(s,n):
         s.hook('scan'); out=[I('Document','Claude',rect=(0,0,900,600)),I('Text','please send now',rect=(100,90,300,110)),I('Edit','Write your prompt to Claude',rect=(100,540,800,570)),*s.extra]
         if s.busy: out.append(I('Button','Stop response',rect=(810,540,890,570)))

@@ -1983,7 +1983,7 @@ class PC:
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
             ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
             ("GetAncestor", w.HWND, [w.HWND, w.UINT]), ("IsWindow", w.BOOL, [w.HWND]),
-            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]),
+            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]), ("WindowFromPoint", w.HWND, [w.POINT]),
             ("ScreenToClient", w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
             ("MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
             ("SetWindowPos", w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -2112,6 +2112,25 @@ class PC:
         """Processes whose windows are ours: this one and the voice bar."""
         bar = self.bar()
         return {self.me, self.pid(bar)} if bar else {self.me}
+
+    def covered(self, hwnd, x, y):
+        """Would a click here land in some other window than this one?"""
+        under = self.u.GetAncestor(self.u.WindowFromPoint(self.w.POINT(int(x), int(y))) or 0, 2)
+        if not under or under == hwnd or self.pid(under) in self.ours() | {self.pid(hwnd)}:
+            return False
+        self.over_it = clean(self.info(under).exe or "Another window")
+        return True
+
+    def lift(self, hwnd, on):
+        """Put a window above a game that stays on top of everything, and back. An app like Claude switches itself off
+        while it's completely covered: it can't be read then, or typed into."""
+        if on and self.u.GetWindowLongW(hwnd, -20) & 8:
+            return False  # it's always on top already
+        self.u.SetWindowPos(hwnd, self.w.HWND(-1 if on else -2), 0, 0, 0, 0, 0x0013)
+        if on:
+            log("Claude was behind a full-screen game, so it's on top for a moment")
+            time.sleep(0.15)
+        return True
 
     def dodge(self, x, y):
         """Move the voice bar to the other end of its screen if it covers this point."""
@@ -5050,6 +5069,7 @@ class Bar:
                 return
         except Refused as e:
             problem = str(e)
+            log(f"not sent: {problem}")
         except Exception as e:
             log(f"send: {type(e).__name__}: {e}")
             problem = "Something went wrong."
@@ -5164,6 +5184,8 @@ class Bar:
 
     game = heard_key = 0.0  # when you last talked over a full-screen game, and when hooks() last saw Ctrl+Alt+H
     hidden = False          # did only Windows see the last one?
+    woken = frozenset()     # the Claude app's window, once it has been read while you could see it
+    wakes, wake_at = 0, 0.0  # how often that didn't work, and when to try again
 
     def summon(self, talk=True):
         """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
@@ -5511,6 +5533,26 @@ class Bar:
                 self.send_now = False
             self.send(text)
 
+    def _wake_claude(self):
+        """The Claude app only lists what's in it once it has been read while you can see it. So read it once, early:
+        behind a full-screen game would be too late."""
+        try:
+            pc = self.pc
+            if any(pc.u.IsWindow(h) for h in self.woken) or time.time() < self.wake_at:
+                return
+            hwnd = claude_window(pc)
+            if hwnd and not pc.u.IsIconic(hwnd):
+                l, t, r, b = pc.rect(hwnd)
+                if pc.covered(hwnd, (l + r) // 2, (t + b) // 2):
+                    return
+                if lowest_box(pc.scan(hwnd), b - t):
+                    self.woken, self.wakes = {hwnd}, 0
+                else:  # it often takes two goes. Some pages have no message box, so don't keep reading them
+                    self.wakes += 1
+                    self.wake_at = time.time() + (60 if self.wakes > 4 else 0)
+        except Exception as e:
+            log(f"wake: {type(e).__name__}: {e}")
+
     def check(self):
         """Once a second: a lost mic, a screen changed by Claude, or Claude itself closing."""
         try:
@@ -5520,6 +5562,8 @@ class Bar:
             self.pick_screen(saved_screen(), quiet=True)
             self.catch_up()
             self.ticks = getattr(self, "ticks", 0) + 1
+            if self.ticks % 4 == 0 and self.pc and sys.platform == "win32" and (not self.sending or self.sending.done()):
+                self.pool.submit(self._wake_claude)
             idle = not self.mode and not self.ears.on and (not self.sending or self.sending.done())
             if self.ticks % 10 == 0 and idle:
                 if version_of(Path(__file__).read_text(encoding="utf-8")) > version_of(f'VERSION = "{VERSION}"'):
@@ -5591,17 +5635,38 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     pc.focus(hwnd)
     if pc.u.GetForegroundWindow() != hwnd:
         raise Refused("Couldn't bring the Claude app to the front.")
+    l, t, r, b = pc.rect(hwnd)
+    lifted = any(pc.covered(hwnd, (l + r) // 2, y) for y in ((t + b) // 2, b - 60)) and pc.lift(hwnd, True)
+    try:
+        return _type_into(pc, hwnd, text, wanted, ready, lifted)
+    finally:
+        if lifted:
+            pc.lift(hwnd, False)
+
+
+def _type_into(pc, hwnd, text, wanted, ready, lifted, nudged=False):
     # (your window and mouse are put back afterwards, by the caller)
     _, t, _, b = pc.rect(hwnd)
-    seen, end = pc.scan(hwnd), time.time() + 4
+    seen, end = pc.scan(hwnd), time.time() + (2 if lifted and not nudged else 4)
     while not (box := lowest_box(seen, b - t)) and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
         seen = pc.scan(hwnd)
     if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
+        if pc.covered(hwnd, *box.centre):  # a click would land in the game
+            raise Refused(f"{pc.over_it} is covering the Claude app.")
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:
+        if lifted and not nudged:  # it hasn't been read since it opened, and that only works once it's really showing
+            for how in (6, 9):  # minimise, and back
+                pc.u.ShowWindow(hwnd, how)
+                time.sleep(0.4)
+            pc.warmed.clear()
+            pc.focus(hwnd)
+            return _type_into(pc, hwnd, text, wanted, ready, lifted, True)
+        if lifted:
+            raise Refused("Couldn't find Claude's message box behind the game.")
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:

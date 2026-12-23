@@ -135,7 +135,9 @@ twice in a row in an app is ignored there (`doubts`). `all_there()` ends a `wait
 
 **Over a full-screen game** (`Bar.playing()`), the pop-up may be hidden behind it and taking the keyboard can minimise it, so
 `over_game()` works by ear: `chime()` for listening, sent and no. A game that runs as administrator hides its keys from `hooks()`, so
-`shortcuts()` also registers Ctrl+Alt+H with Windows, and Ctrl+Alt+X (stop) while a game is in front. Never act inside online games
+`shortcuts()` also registers Ctrl+Alt+H with Windows, and Ctrl+Alt+X (stop) while a game is in front. The Claude app only
+lists its message box once it has been read while visible, so `_wake_claude()` reads it early, and `type_into_claude()` puts it above the
+game while typing. If the box can't be found it isn't sent: never type blind there. Never act inside online games
 or hook into one: anti-cheat could ban the user.
 
 **Speed comes first** (the owner's words: "all we care about is improving the speed"), but never by dropping a check or Stop.

@@ -27,7 +27,8 @@ def case(name, *steps, want, most=1.0, never=False):
     if not never: late.append(after if got else None)
 click = lambda n: {'op': 'click', 'name': n}
 for name, exe in h.browsers().items():
-    had = set(pc.all()); subprocess.Popen([exe, '--new-window', 'http://127.0.0.1:8123/fast'], stdout=-3, stderr=-3); end = time.time() + 30; w = None
+    subprocess.run(['taskkill', '/f', '/im', os.path.basename(exe)], capture_output=True); time.sleep(1)  # or an earlier test's window gets it
+    had = set(pc.all()); subprocess.Popen([exe, *([] if name == 'Firefox' else ['--hide-crash-restore-bubble']), '--new-window', 'http://127.0.0.1:8123/fast'], stdout=-3, stderr=-3); end = time.time() + 30; w = None
     while time.time() < end and not w: time.sleep(.3); w = next((x for x in pc.all() if x not in had and pc.workable(x)), None)
     print('==', name); time.sleep(6); pc.focus(w); H.describe(True)
     for kind in ('late', 'drip', 'fast'): case(f'{name}, {kind}', click(f'Go {kind}'), want=f'Finished {kind}', most=1.6)

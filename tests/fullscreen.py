@@ -26,7 +26,7 @@ front = lambda: pc.u.GetForegroundWindow()
 def press(k): pc.key(['ctrl', 'alt'], k)
 def play():
     try:
-        time.sleep(4); ok('an ordinary desktop is no game', b.playing() is None)
+        time.sleep(4); [time.sleep(.5) for _ in range(20) if not b.woken]; ok('the Claude app has been read while it could be seen', bool(b.woken) or not h.claude_window(pc), b.woken); ok('an ordinary desktop is no game', b.playing() is None)
         subprocess.Popen([str(exe)]); end = time.time() + 15; g = None
         while time.time() < end and not g: time.sleep(.3); g = u.FindWindowW(None, 'Big game')
         time.sleep(1); pc.focus(g); time.sleep(1.5); ok('it knows a full-screen game is in front', b.playing() == g, (b.playing(), g)); lost.unlink(missing_ok=True)
@@ -37,10 +37,10 @@ def play():
         ok('the game keeps the keyboard', front() == g and not lost.exists(), front()); ok('the strip is showing', b.mode == 'strip', b.mode)
         subprocess.run([sys.executable, 'snap.py', 'results/fullscreen.png']) if Path('snap.py').exists() else None
         rang.clear(); press('x'); time.sleep(.8); ok('Ctrl+Alt+X stops it', not b.ears.on and b.halted, b.ears.on)
-        b.s.last_speech = time.time() + 60; press('h'); time.sleep(.6); b.pending.append('open notepad and write hello from the game'); press('h'); end = time.time() + 12
+        b.s.last_speech = time.time() + 60; press('h'); time.sleep(.6); b.pending.append('which planet is the biggest one'); press('h'); end = time.time() + 12
         if fake.exists():
             while time.time() < end and not sent.read_text(): time.sleep(.1)
-            time.sleep(1.2); ok('pressing it again sends to Claude', 'hello from the game' in sent.read_text(), sent.read_text()[-200:]); ok('with a sound', 'sent' in rang, rang); ok('and the game is back in front', front() == g, front())
+            time.sleep(1.2); ok('pressing it again sends to Claude', 'which planet is the biggest one' in sent.read_text(), sent.read_text()[-200:]); ok('with a sound', 'sent' in rang, rang); ok('and the game is back in front', front() == g and not u.IsIconic(g), front())
         else: time.sleep(.3); ok('pressing it again stops listening', not b.ears.on)
         subprocess.run(['taskkill', '/f', '/im', 'biggame.exe'], capture_output=True); time.sleep(1.5); b.game = 0; press('x'); time.sleep(.3)
         ok('no game: not one any more', b.playing() is None)
