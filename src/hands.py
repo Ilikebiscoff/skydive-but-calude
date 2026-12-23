@@ -2530,11 +2530,13 @@ class PC:
         """Is one of its progress bars filling up, or going round? One that stays put is a paused song or a full disk,
         and one that would take minutes is a playing song or a big download: Claude shouldn't be kept for those."""
         now, was, new, found = time.time(), self.bars_seen.get(hwnd, {}), {}, False
-        for name, rect, value in self.bars.get(hwnd, []):
-            since, first, last, moved, look = was.get((name, rect[:2]), (now, value, value, 0.0, None))
+        for _, rect, value in self.bars.get(hwnd, []):
+            since, first, last, moved, look = was.get(rect[:2], (now, value, value, 0.0, None))
             if value > last:
                 left = (100 - value) / max((value - first) / max(now - since, 0.05), 0.01)
                 moved = now if left < 60 else moved
+            elif value < last:  # started again
+                since, first = now, value
             elif value in (0, 50) and not self.apart_or_buried(hwnd):  # with nothing to go by (0, or 50 in Firefox), does it
                 # go round? One that's part full doesn't count: Windows makes those shimmer even when they're standing still
                 try:
@@ -2544,7 +2546,7 @@ class PC:
                     pic = None
                 moved = now if pic and look and unlike(pic, look) > 2 else moved
                 look = pic
-            new[name, rect[:2]] = since, first, value, moved, look
+            new[rect[:2]] = since, first, value, moved, look
             found = found or now - moved < 0.5 or now - since < 0.35  # it has only just come up: does it move?
         self.bars_seen[hwnd] = new
         return found
@@ -2665,7 +2667,9 @@ class PC:
                 if h not in self.grumbled:  # once is enough: a game says the same every time
                     self.grumbled.add(h)
                     log(f"scan: {type(e).__name__}: {str(e)[:120]}")
-        self.bars = {roots[-1]: bars}
+        self.bars, seen = {roots[-1]: bars}, self.bars_seen.setdefault(roots[-1], {})
+        for _, rect, value in bars:  # so that one that was there before a click is known to have been
+            seen.setdefault(rect[:2], (time.time(), value, value, 0.0, None))
         # The same words often appear as a button and as the text inside it.
         named = {(i.name, i.centre[1] // 30) for i in out if i.kind != "Text"}
         out = [i for i in out if i.kind != "Text" or (i.name, i.centre[1] // 30) not in named]
@@ -5166,7 +5170,7 @@ class Bar:
             if game and self.talk != "off":
                 self.chime("no")
             return
-        if game and self.mode != "panel":
+        if game:
             return self.over_game(game)
         if talk and self.ears.on and self.mode != "panel":  # "While I talk", down to the strip
             self.toggle_mic()
