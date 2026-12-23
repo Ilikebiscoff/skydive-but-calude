@@ -5,7 +5,7 @@ jobs:
   look:
     runs-on: windows-latest
     timeout-minutes: 9
-    strategy: {fail-fast: false, matrix: {v: ['beside.py src', 'beside.py src220', 'loading.py src', 'fullscreen.py'], n: [1]}}
+    strategy: {fail-fast: false, matrix: {v: ['beside.py src', 'loading.py src'], n: [1, 2, 3]}}
     steps:
       - uses: actions/checkout@v4
       - shell: bash

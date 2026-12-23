@@ -2196,12 +2196,36 @@ class PC:
         if h and not self.s.apart and self.pid(h) not in self.ours() and self.here(h):
             i = self.info(h)
             if i.exe not in SKIP and i.cls not in SHELL:
-                return i
+                return self.info(self.held) if self.agents_own(h) else i
         for h in self.all():
             if self.here(h) and self.workable(h):
-                return self.info(h)
+                return self.info(self.held if self.agents_own(h) else h)
         raise Refused("No app is open" + (" on the screen you're allowed to use" if self.s.box
                                           else "") + ". Use open.")
+
+    held = None                    # the window a task without an agent is in
+    agents = staticmethod(set)     # the server's: every window an agent is working in
+
+    def agents_own(self, hwnd):
+        """Has an agent's window come in front of a task that isn't an agent's? It must never act in there instead."""
+        return bool(self.held and hwnd != self.held and self.u.IsWindow(self.held) and not self.belongs(hwnd, self.held) and (
+            hwnd in self.agents() or self.opening(hwnd) or self.awaited(hwnd)))
+
+    def keep(self, start=False):
+        """Note which window a task without an agent is in, before agents get a go."""
+        self.held = None if start else self.held
+        try:
+            h = self.target().hwnd
+        except Refused:
+            return
+        if h == self.held or not (h in self.agents() or self.opening(h) or self.awaited(h)):
+            self.held = h
+
+    def come_back(self):
+        """Agents have had a go. If one of their windows is in front now, put this task's back."""
+        h = self.u.GetForegroundWindow()
+        if h and self.agents_own(h):
+            (self.raise_quietly if self.s.apart else self.focus)(self.held)
 
     # ----- several jobs at once, each with its own window -----
     def enter(self, job, taken):
@@ -3448,6 +3472,7 @@ class PC:
         else:
             new = self._await_window(before, 8, had)
             self.due = None if new else (lambda h: self.fits(h, app), had, time.time())
+            self.held = new or self.held
         self.bring_here(new)
         self.claim(new)
         if new:
@@ -3530,6 +3555,7 @@ class PC:
             new = self.own_window(new, before)
             self.claim(new)
         if new:
+            self.held = self.held if self.job else new
             self.bring_here(new)
             self.focus(new)
 
@@ -5984,6 +6010,7 @@ class Server:
             assert ImageChops and ImageDraw and ImageOps and ImageStat
             Image.init()
             self.hands = Hands(PC(self.s), self.s)
+            self.hands.pc.agents = lambda: {w[0] for j in list(self.jobs.values()) for w in j.job.windows}
             self.hands.pc.learn_to_read()
             threading.Thread(target=self.hands.pc.load_apps, daemon=True).start()
 
@@ -6106,8 +6133,8 @@ class Server:
         item = self.pool.due(self._piece)
         if not item:
             return
-        was, state, end = self.in_hand(), pc.put_by(), time.time() + 0.4
-        self.lent = was or -1  # so they keep out of its window
+        pc.keep()
+        self.lent, state, end = pc.held or -1, pc.put_by(), time.time() + 0.4  # lent: so they keep out of its window
         self.turn.give()
         try:
             while item:
@@ -6118,8 +6145,7 @@ class Server:
             if not self.turn.take(90):
                 raise Refused("Another Claude chat is using the PC. Try again in a moment.")
             pc.put_by(state)
-        if was and self.in_hand() != was and pc.u.IsWindow(was):
-            (pc.raise_quietly if self.s.apart else pc.focus)(was)
+        pc.come_back()
 
     def in_hand(self):
         """The window a plain `do` is working in. (A job always finds its own.)"""
@@ -6446,6 +6472,7 @@ class Server:
             return ["Not done: another Claude chat is using the PC. Try again in a moment."]
         try:
             self.look_around(now)
+            self.hands.pc.keep(True)
             if name == "read_screen":
                 return self.hands.read(args)
             if name == "use_screen":
