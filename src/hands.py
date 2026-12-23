@@ -46,7 +46,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.20"
+VERSION = "2.21"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -171,6 +171,11 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.21", ["Hands skips what makes no sense, like half a sentence or somebody else talking. Say it again to send it anyway, or turn "
+              "this off in Settings.",
+              "Ask for something else while Claude is busy, and it's done at the same time by another agent. What was going carries on.",
+              "Agents can work while another task is only waiting, instead of queueing behind it.",
+              "Claude sees the whole way through menus it has been through before, so it can do more in one go. Games' menus too."]),
     ("2.20", ["Hands knows when something has finished loading, so Claude gets the finished page instead of having to look again.",
               "It watches for progress bars, a browser that's still loading, a percentage going up, and apps that have frozen.",
               "If what Claude is waiting for isn't coming, it finds out a few seconds after everything else has loaded.",
@@ -262,8 +267,8 @@ so you rarely need `look`. It answers once the page or app has finished loading,
 `name` for something that takes much longer.
 - Plan the whole run of clicks before you start. For several in a row in one window, like buttons on a \
 calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "8", "Equals"].
-- "Last time" in a result says what a button or shortcut led to before. Use it to plan the whole run and send every \
-step in one `do`, clicking by `name`, without looking in between. If it's different this time, go by what's on screen.
+- "Last time" in a result says what a button or shortcut led to before, and in brackets what those led to: "Play: Solo (New \
+World (Create))". Follow it as far as you need and send the whole run in one `do`, clicking by `name`, without looking in between. If it's different this time, go by what's on screen.
 - To see the screen, use the cheapest thing that will do: what `do` returned, then `read_screen` with \
 `find` for one thing, then all of `read_screen`, then `look` for pictures and layout.
 - When they don't say which app, open it by kind and Hands uses the one they picked: "music", "notes", \
@@ -292,7 +297,8 @@ them do it. Only use `use_screen` when they ask to change monitor.
 there and don't repeat it.
 - Requests can arrive a sentence at a time while they're still talking, and while you're working. Do the \
 part you have straight away. Unless they pressed Stop, a new message doesn't cancel the ones before it: carry on with those too, and \
-start any you hadn't got to. If it's a separate request, give it its own `job` to run alongside. Results tell \
+start any you hadn't got to. If it's a separate request, give it its own `job` straight away, to run alongside: never wait for the \
+first to finish, and never stop it, unless the two can't both be done. Results tell \
 you what's still going, so never start that again. If it corrects you, like "no, not that one", call `do` with \
 the same `job`, if it had one, and {"op": "stop"} as the first step, then the right steps.
 - Their words often come from speech recognition, which mishears names. Use context.
@@ -5662,7 +5668,8 @@ class Bar:
         now, sound = time.time(), plain(text)
         if not settings().get("skip", True) or self.skipped[0] == sound and now - self.skipped[1] < 40:
             return False
-        talking = now - self.claude_at < 600 and not self.working()
+        # An answer to Claude, or the next part of what you're still saying, doesn't have to sound like a request.
+        talking = now - self.claude_at < 600 and not self.working() or self.live and now - self.live_sent < 20
         why = senseless(text, (self.pc and self.pc.apps) or (), talking, now - self.s.unsure < 8)
         if not why:
             self.skips = 0
