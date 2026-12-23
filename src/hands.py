@@ -481,6 +481,7 @@ class Hands:
         self.arrived = None      # the window, if it has just been read and shows what was expected
         self.led = None          # the click whose result is still to be learned: (app, key, name, what was there before)
         self.agreed = None       # the question the user has just said yes to, and what it was about
+        self.page = []           # the web page there was before the last click
         self.had = set()         # the windows there were before the last app was opened
 
     # ----- reading the screen -----
@@ -525,7 +526,7 @@ class Hands:
             elif it.value:
                 line += f" = {clean(it.value, 160)!r}"
             new[n] = line
-        self.lines, self.before = new, self.sight(win)
+        self.lines, self.before, self.page = new, self.sight(win), self.pages()
         head = f"Window: {clean(win.title)} ({win.exe})\n"
         words = [v for k, v in new.items() if self.items[k].kind == "Words"]
         if words:
@@ -591,7 +592,7 @@ class Hands:
     def finishing(self):
         """The steps are done, but is it still loading? Waiting here is quicker than Claude looking, thinking and
         asking again. Nearly always it isn't, and then this costs nothing: `describe` uses what was read here."""
-        start, first, page, ended = time.time(), "", None, 0.0
+        start, first, ended = time.time(), "", 0.0
         while True:
             self.check_stop()
             if self.pc.menu_open() or self.questioned() or (
@@ -599,10 +600,7 @@ class Hands:
                 return
             win = self.scan()
             why, spent = self.loading(win), time.time() - start
-            now = [(i.name, i.value) for i in self.items.values() if i.kind == "Document"]
-            if why == PAGE and page is None:
-                page = now
-            elif not why and first == PAGE and page and now == page:  # it has come, but isn't on the list yet
+            if not why and first == PAGE and self.page and self.pages() == self.page:  # it has come, but isn't on the list yet
                 ended = ended or time.time()
                 if time.time() - ended < 1.2:
                     why = PAGE
@@ -618,6 +616,9 @@ class Hands:
             first = why
             yield True
             time.sleep(0.02 if self.job else 0.08)
+
+    def pages(self):
+        return [(i.name, i.value) for i in self.items.values() if i.kind == "Document"]
 
     def all_there(self, want, win):
         """For a `wait` by name: has everything loaded without it? Then it isn't coming, and Claude should see what did."""
@@ -683,6 +684,7 @@ class Hands:
     def about_to(self, kind, name):
         """This is about to be pressed. Remember what's on screen now, to see what it changes."""
         self.gave = ""
+        self.page = self.page if self.dirty else self.pages()
         self.learn()  # what the last one led to, now that this has been found
         self.before = None if self.dirty else self.sight(Window(self.hwnd))
         there, key = {plain(i.name) for i in self.items.values()}, plain(name)
@@ -2533,7 +2535,8 @@ class PC:
             if value > last:
                 left = (100 - value) / max((value - first) / max(now - since, 0.05), 0.01)
                 moved = now if left < 60 else moved
-            elif not self.apart_or_buried(hwnd):
+            elif value in (0, 50) and not self.apart_or_buried(hwnd):  # with nothing to go by (0, or 50 in Firefox), does it
+                # go round? One that's part full doesn't count: Windows makes those shimmer even when they're standing still
                 try:
                     l, t, r, b = rect
                     pic = self._grab({"left": l, "top": t, "width": max(r - l, 8), "height": max(b - t, 4)}).convert("L").resize((48, 8))
@@ -2542,7 +2545,7 @@ class PC:
                 moved = now if pic and look and unlike(pic, look) > 2 else moved
                 look = pic
             new[name, rect[:2]] = since, first, value, moved, look
-            found = found or now - moved < 1.2 or now - since < 0.35  # it has only just come up: does it move?
+            found = found or now - moved < 0.5 or now - since < 0.35  # it has only just come up: does it move?
         self.bars_seen[hwnd] = new
         return found
 

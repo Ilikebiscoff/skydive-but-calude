@@ -35,11 +35,11 @@ for name, exe in h.browsers().items():
     pc.u.PostMessageW(w, 0x10, 0, 0); time.sleep(1.5)
 done, exe = Path(tempfile.gettempdir()) / 'bars.txt', Path(tempfile.gettempdir()) / 'slowapp.exe'; done.unlink(missing_ok=True); exe.unlink(missing_ok=True)
 code = r"""using System; using System.IO; using System.Windows.Forms;
-class A : Form { ProgressBar p = new ProgressBar(), song = new ProgressBar(); Label l = new Label(); Timer t = new Timer(); int n;
+class A : Form { ProgressBar p = new ProgressBar(), song = new ProgressBar(); Label l = new Label(); Timer t = new Timer(); int n; string kind;
 A() { Text = "Slow app"; Width = 520; Height = 420; TopMost = true; p.Top = 60; p.Width = 300; p.Visible = false; l.Top = 110; l.Width = 400; l.Text = "Nothing yet"; song.Top = 300; song.Width = 300; song.Value = 40;
 Controls.Add(p); Controls.Add(l); Controls.Add(song); int i = 0; foreach (string k in new[] {"Fill", "Spin", "Quick"}) { var b = new Button(); b.Text = k; b.Left = 10 + 100 * i++; b.Top = 10; b.Click += Go; Controls.Add(b); }
-t.Interval = 100; t.Tick += (s, e) => { n++; if (p.Style != ProgressBarStyle.Marquee) p.Value = Math.Min(100, n * 4); if (n >= 25) { t.Stop(); p.Visible = false; l.Text = "All finished"; Refresh(); File.WriteAllText(@"DONE", "x"); } }; }
-void Go(object s, EventArgs e) { string k = ((Button)s).Text; n = 0; l.Text = "Working on it"; if (k == "Quick") { l.Text = "That was quick"; return; } p.Value = 0; p.Style = k == "Spin" ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous; p.Visible = true; t.Start(); }
+t.Interval = 100; t.Tick += (s, e) => { n++; if (p.Style != ProgressBarStyle.Marquee) p.Value = Math.Min(100, n * 4); if (n >= 25) { t.Stop(); p.Visible = false; l.Text = "Finished " + kind; Refresh(); File.WriteAllText(@"DONE", "x"); } }; }
+void Go(object s, EventArgs e) { string k = kind = ((Button)s).Text; n = 0; l.Text = "Working on it"; if (k == "Quick") { l.Text = "That was quick"; return; } p.Value = 0; p.Style = k == "Spin" ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous; p.Visible = true; t.Start(); }
 [STAThread] static void Main() { Application.EnableVisualStyles(); Application.Run(new A()); } }""".replace('DONE', str(done))
 src = exe.with_suffix('.cs'); src.write_text(code, encoding='utf-8'); print(subprocess.run([r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe', '/nologo', '/target:winexe', f'/out:{exe}', str(src)], capture_output=True, text=True).stdout[-600:])
 app = subprocess.Popen([str(exe)]); end = time.time() + 20
@@ -49,9 +49,9 @@ def stamp():
         if done.exists(): ready[0] = done.stat().st_mtime; time.sleep(.1); done.unlink(missing_ok=True)
         time.sleep(.01)
 threading.Thread(target=stamp, daemon=True).start(); print('== an app'); time.sleep(1); pc.focus(w); H.describe(True)
-case('a bar filling up', click('Fill'), want='All finished'); case('a bar going round', click('Spin'), want='All finished')
+case('a bar filling up', click('Fill'), want='Finished Fill'); case('a bar going round', click('Spin'), want='Finished Spin')
 case("a click with nothing to wait for, next to a paused song's bar", click('Quick'), want='That was quick', never=True)
-case("a name that isn't coming", click('Fill'), {'op': 'wait', 'name': 'Zebra', 'seconds': 15}, want='All finished', most=9, never=True)
+case("a name that isn't coming", click('Fill'), {'op': 'wait', 'name': 'Zebra', 'seconds': 15}, want='Finished Fill', most=9, never=True)
 app.kill(); fine = [x for x in late if x is not None and x > -.05]
 print(f'== finished screens straight away: {len(fine)} of {len(late)}, on average {sum(fine) / max(len(fine), 1):.2f}s after they were ready')
 print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)

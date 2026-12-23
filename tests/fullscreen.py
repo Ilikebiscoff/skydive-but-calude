@@ -20,9 +20,9 @@ class Mic:   # no sound card here
     def toggle(s): s.on = not s.on; return s.on
     def __getattr__(s, n): return lambda *a, **k: None
 real = h.Ears; h.Ears = lambda s: Mic(); rang, b = [], None
+pc = h.PC(h.Shared()); u = pc.u  # before the pop-up's own, or both would set up Windows' reader at once
 b = h.Bar(); b.alone = -999; b.chime = rang.append
 front = lambda: pc.u.GetForegroundWindow()
-pc = h.PC(h.Shared()); u = pc.u
 def press(k): pc.key(['ctrl', 'alt'], k)
 def play():
     try:
