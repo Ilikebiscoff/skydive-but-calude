@@ -35,7 +35,14 @@ is told "(Already done: ...)" in your words, never a window's title. `split_off(
 **Every message starts with `ASK`** ("Use the Hands tools: "), added in `Bar._send()`. Without it, Claude picked
 its own computer control on the owner's PC. If `several()` is sure you asked for separate things, `AGENTS` goes after it,
 because Claude did them one by one anyway. It must stay quiet for one thing or dependent steps: `logic.py` lists plenty of
-phrases, so add any that go wrong. Neither may ever contain text from the screen.
+phrases, so add any that go wrong. If Claude is busy and `separate()` is sure the new request has nothing to do with your last few
+(`Bar.asked`, kept in memory only), `ALONGSIDE` asks for another agent. A correction, "it", or the same app goes as before, and Claude
+decides. None of these may ever contain text from the screen.
+
+**Skipping nonsense:** `Bar.skip()` leaves out speech that `senseless()` is sure isn't a request: cut off, only filler, or chat with no
+request in it. It's a few regular expressions, so it takes no time. Losing a real request is worse than sending a stray one, so when in doubt
+it goes; `logic.py` lists both kinds (`SKIP_`, `SEND_`). An answer to Claude, or the next part in "While I talk", is let through. What's typed is
+never checked, and saying it twice sends it. The log says why, never the words.
 
 **Speech models:** `Ears.rungs()` lists them for this PC, best first: `BEST` on an NVIDIA card with memory to spare
 (`graphics_memory()`), then small.en, then base.en on the processor. `settle()` starts with the best one already downloaded, and
@@ -71,6 +78,11 @@ worker thread. `Hands.steps()` is a generator: every `yield` lets another job ha
 only waiting overlaps, never typing. `PC.taken` keeps jobs out of each other's windows. On Stop every
 job gets `stopped`, so one that was only thinking still hears about it. Jobs exist because the Claude app's
 own sub-agents reportedly can't reach desktop extensions. If they can, each just uses its own job name.
+
+**A task without a job** holds the worker thread until it's done. While it only waits, `let_in()` calls `Server.lend()`, which runs jobs that
+are due on that same thread and then puts things back (`PC.put_by()`). `PC.held` is the plain task's own window: if a job's window ends up in
+front, `target()` still gives the held one, and `come_back()` brings it forward. Without that it typed into the job's window
+(`tests/beside.py`, on Windows).
 
 A job waiting for an app yields too (`PC.arriving`); `pending` and `fits()` stop two jobs taking each other's new
 window. `follow()` moves a job from a launcher to the game it started (by parent process). `do_together` stops waiting
@@ -149,7 +161,8 @@ says "a slow click" with where the time went.
 `about_to()` notes the screen before a click, `learn()` compares it after, and `ahead()` adds "Last time, these led to" inside
 `<screen>`, so Claude can send a whole run in one `do`. It's only a hint: every click is still found on the real screen and goes through
 the same checks. If everything expected is already there, `expected()` skips the wait for the screen to go still. It learns only from
-button-like things (`LEARN`, `ordinary`), never from browsers, chat, email or File Explorer (`app_key`), text, lists or pictures.
+button-like things (`LEARN`, `ordinary`), never from browsers, chat, email or File Explorer (`app_key`), text or lists. In a game it learns only
+words that look like a menu's (`on_a_menu`), and nothing from a screen with lots of them. `ahead()` follows the way up to five deep.
 
 **Pointing:** while you talk, `Bar` samples the mouse (`rests()`). If the words match `POINTING`,
 `_notice()` looks up what's there before Claude's window comes forward, saves it to `point.json`, and adds

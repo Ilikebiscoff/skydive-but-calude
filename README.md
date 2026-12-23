@@ -59,6 +59,11 @@ the app's own "Send now" for you, and whatever Claude was doing on your PC carri
 that one", Claude can stop just that. Stop still stops everything. This hasn't been tried with the real app yet: if it can't
 find the button, the message waits as usual.
 
+If the new thing is clearly separate, Hands asks Claude to put another agent on it, so both go on at once.
+
+**Things that make no sense are skipped:** half a sentence, "um", or somebody else talking isn't sent, so it can't interrupt
+what's going. The pop-up says what it skipped. Say it again to send it anyway, or turn this off in Settings.
+
 **Several things at once:** ask for separate jobs in one go, like "put on some jazz, start a shopping list
 and look up the weather". Each job gets its own window, up to five at a time, and they take turns, so one
 waiting for a page to load doesn't hold up the rest. Stop stops them all. Claude does this for any list of

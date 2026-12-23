@@ -57,7 +57,7 @@ jobs:
       - name: how fast, next to the version that's out now
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           $env:PYTHONUTF8 = "1"; git fetch -q --depth 1 origin main; mkdir old_src | Out-Null; cmd /c "git show FETCH_HEAD:src/hands.py > old_src\hands.py"
           foreach ($v in 'old_src','src') { Get-Process claude,python -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
@@ -65,12 +65,13 @@ jobs:
       - name: does it know when things have loaded, and work over a full-screen game
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           $env:PYTHONUTF8 = "1"; Get-Process claude,python -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
           .venv\Scripts\python tests\fullscreen.py *> results\fullscreen.txt
           Get-Process claude -ErrorAction SilentlyContinue | Stop-Process -Force
           .venv\Scripts\python tests\loading.py src *> results\loading.txt
+          .venv\Scripts\python tests\beside.py src *> results\beside.txt
       - name: the real Claude app, signed out
         shell: pwsh
         continue-on-error: true
