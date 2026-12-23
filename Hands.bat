@@ -87,7 +87,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.19"
+VERSION = "2.20"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -124,6 +124,13 @@ KEEP_UP = 4                  # seconds do_together waits for the rest once the f
 LIVE_GAP = 1.5               # "While I talk": seconds between one message and the next
 BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting|saving|buffering|installing|updating|"
                   r"downloading|launching|please wait|just a moment)\b", re.I)  # it isn't ready yet
+STILL_BUSY = re.compile(r"(\.\.\.|…|\d ?%)\W*$")
+HOLD_ON = 10                 # seconds `do` keeps its answer back while the screen is still loading, without being asked
+ALL_THERE = (4, 6)           # seconds a loaded screen has to stay the same before a name isn't coming. The second is for games
+PAGE, EMPTY = "the page is still loading", "it's still empty"
+SURE = ("a progress bar is moving", PAGE, "it isn't responding", "it says it's loading",
+        "a percentage is changing")  # the rest are only a guess, so they hold things up for half as long
+OPENED = "(opened)"          # what an app shows once it's open, among the things learned about it
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
 HOLD = 0.05                  # seconds to hold a click in a game, which may only look at the mouse once a frame
@@ -203,6 +210,11 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.20", ["Hands knows when something has finished loading, so Claude gets the finished page instead of having to look again.",
+              "It watches for progress bars, a browser that's still loading, a percentage going up, and apps that have frozen.",
+              "If what Claude is waiting for isn't coming, it finds out a few seconds after everything else has loaded.",
+              "Ctrl+Alt+H works over full-screen games. The pop-up may be hidden, so there's a sound when it's listening and when it's sent.",
+              "In a full-screen game, Ctrl+Alt+X stops everything, in case the game hides Esc."]),
     ("2.19", ["Much less waiting: this version is all about speed.",
               "Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
               "Several agents at once: a click that's ready goes first, and a video playing in one window doesn't slow the others.",
@@ -285,7 +297,8 @@ the user's voice start with "Use the Hands tools:"; if one doesn't need the PC, 
 - Start with `read_screen`, or go straight to `do` if you know what to do.
 - Put as many steps as you can predict into one `do` call. Click by visible `name` when you \
 haven't seen the next screen yet; it waits for that name to appear, so don't put a `wait` before it unless it's slow to load. `do` returns what changed, \
-so you rarely need `look`.
+so you rarely need `look`. It answers once the page or app has finished loading, so don't end with a `wait` either, except by \
+`name` for something that takes much longer.
 - Plan the whole run of clicks before you start. For several in a row in one window, like buttons on a \
 calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "8", "Equals"].
 - "Last time" in a result says what a button or shortcut led to before. Use it to plan the whole run and send every \
@@ -507,10 +520,17 @@ class Hands:
         self.before = None       # what was on screen before the last action, or when Claude last saw it. (): anything's new
         self.want = ""           # the name it's looking for, so a picture needn't be read any further once that's found
         self.then = None         # the action after this one
+        self.sums = [], 0.0      # the percentages on screen, and when they last changed
+        self.calm = "", None, 0  # while waiting for a name: that name, what's on screen, and since when
+        self.doubts = collections.Counter()  # (app, sign): how often in a row it never stopped looking like it was loading
+        self.gave = ""           # the last name that hadn't come once everything had loaded
+        self.read_disk = False   # a game has been loading from the disk during this wait
         self.last = ""           # the last thing clicked
         self.arrived = None      # the window, if it has just been read and shows what was expected
         self.led = None          # the click whose result is still to be learned: (app, key, name, what was there before)
         self.agreed = None       # the question the user has just said yes to, and what it was about
+        self.page = []           # the web page there was before the last click
+        self.had = set()         # the windows there were before the last app was opened
 
     # ----- reading the screen -----
     def scan(self):
@@ -554,7 +574,7 @@ class Hands:
             elif it.value:
                 line += f" = {clean(it.value, 160)!r}"
             new[n] = line
-        self.lines, self.before = new, self.sight(win)
+        self.lines, self.before, self.page = new, self.sight(win), self.pages()
         head = f"Window: {clean(win.title)} ({win.exe})\n"
         words = [v for k, v in new.items() if self.items[k].kind == "Words"]
         if words:
@@ -578,18 +598,101 @@ class Hands:
     # ----- learning what leads to what -----
     def sight(self, win):
         """What's on screen, to tell if it has changed. Without numbers, so a clock or a timer doesn't count."""
-        return win.hwnd, frozenset(n for i in self.items.values() if (n := (fold if self.drawn else plain)(
-            re.sub(r"\d", "", i.name))))
+        return win.hwnd, frozenset(n for i in self.items.values() if (n := self.short(i.name)))
+
+    def short(self, name):
+        return (fold if self.drawn else plain)(re.sub(r"\d", "", name))
 
     @staticmethod
     def alike(a, b):
         """The same screen? A moving picture reads a little differently each time."""
         return a[0] == b[0] and len(a[1] ^ b[1]) <= 0.2 * len(a[1] | b[1])
 
+    def loading(self, win, asked=False):
+        """Why what has just been read isn't ready yet, or "". If Claude didn't ask to wait (`asked`), only what has come
+        up since the last click counts: something that always says "Updating" mustn't hold every answer up."""
+        items, now = list(self.items.values()), time.time()
+        why = self.pc.busy(win.hwnd, items)
+        if why and (asked or self.doubts[win.exe, why] < 2):
+            return why
+        old, game = self.before[1] if self.before else (), bool(GAME.match(win.cls))
+        said = next((i.name for i in items if says_busy(i) and (asked or self.short(i.name) not in old)), "")
+        why = "it says it's loading"
+        if said and (asked or self.doubts[win.exe, why] < 2) and (
+                game or self.pc.still_for(win.hwnd) < 2):  # words on a screen that never moves are only a heading
+            return why
+        # A percentage that's going up is something loading. One that isn't is only the zoom
+        sums = [i.name for i in items if re.search(r"\d ?%", i.name)]
+        if sums != self.sums[0]:
+            much = lambda names: {self.short(n): int(re.findall(r"(\d+)[\d.,]* ?%", n)[-1]) for n in names}  # noqa: E731
+            was, here = much(self.sums[0]), much(sums)
+            self.sums = sums, now if any(here[n] > was.get(n, 101) for n in here) else 0.0
+        if now - self.sums[1] < 1:
+            return "a percentage is changing"
+        if self.before == () and not game:  # just opened. (With nothing in it yet, it looks like a picture)
+            if self.pc.empty(win.hwnd, items) and (asked or self.doubts[win.exe, EMPTY] < 2):
+                return EMPTY
+            known = LESSONS.of(self.app).get(OPENED)
+            if not self.drawn and known and not known["odd"] and not {plain(n) for n in known["shows"]} & {plain(i.name) for i in items}:
+                return "it doesn't show what it did last time"
+        return ""
+
+    def finishing(self):
+        """The steps are done, but is it still loading? Waiting here is quicker than Claude looking, thinking and
+        asking again. Nearly always it isn't, and then this costs nothing: `describe` uses what was read here."""
+        start, first, ended, last = time.time(), "", 0.0, None
+        while True:
+            self.check_stop()
+            if self.pc.menu_open() or self.questioned() or (
+                    self.job and not self.s.apart and self.pc.buried(self.pc.target().hwnd)):
+                return
+            win = self.scan()
+            why, spent = self.loading(win), time.time() - start
+            if not why and first == PAGE:  # it has come, but it may not all be on the list yet
+                now, here, ended = self.sight(win), self.pages(), ended or time.time()
+                if (now != last or self.page and (not here or here == self.page)) and time.time() - ended < 1.2:
+                    why = PAGE
+                last = now
+            if not why or spent > (HOLD_ON if why in SURE else HOLD_ON / 2):
+                self.arrived = win
+                if why:  # wrong twice in a row in this app: then it's no sign of anything there
+                    self.doubts[win.exe, why] += 1
+                elif first:
+                    self.doubts.pop((win.exe, first), None)
+                if first:
+                    self.log(f"still loading after {spent:.1f}s: {why}" if why else f"loaded in {spent:.1f}s: {first}, before that")
+                return
+            first = why
+            yield True
+            time.sleep(0.02 if self.job else 0.08)
+
+    def pages(self):
+        return [(i.name, i.value) for i in self.items.values() if i.kind == "Document"]
+
+    def all_there(self, want, win):
+        """For a `wait` by name: has everything loaded without it? Then it isn't coming, and Claude should see what did."""
+        now, before = self.sight(win), self.before
+        if self.calm[0] != want or not self.calm[1] or not self.alike(now, self.calm[1]):
+            self.calm = want, now, time.time()
+        if before is None or before and self.alike(now, before) or self.gave == want or len(now[1]) < 3:
+            return False  # nothing has happened yet, or Claude has been told and wants to wait anyway
+        if self.loading(win, True) or self.drawn and self.pc.reading(win.hwnd):
+            self.calm = want, now, time.time()
+        if time.time() - self.calm[2] < ALL_THERE[self.drawn] or self.pc.starting(win.hwnd, self.pressed):
+            return False
+        self.gave = want
+        return True
+
+    @staticmethod
+    def not_there(name, waited):
+        return Refused(f'It finished loading, but nothing called "{clean(name)}" came up in {waited:.0f}s. This is what did. '
+                       "If it really takes longer, wait for the same name again.")
+
     def pausing(self, a):
         """`wait` without a name: up to that long, but no longer than it takes the screen to change and settle."""
         start, seconds = time.time(), min(float(a.get("seconds", 0.5)), LONGEST[0])
-        before, then, last, since, part = self.before, self.then or {}, None, start, []
+        before, then, last, since = self.before, self.then or {}, None, start
+        self.read_disk = False
         want = plain(then.get("name") or "") if then.get("op") in ("click", "type", "wait") else ""
         look = before is not None and not a.get("exact") and seconds > 1
         while time.time() - start < seconds:
@@ -600,16 +703,20 @@ class Hands:
                         raise Refused("behind another job's")  # not worth bringing forward only for this
                     win = self.scan()
                     now, at = self.sight(win), time.time()
-                    # A percentage that's going up is something loading. One that isn't is only the zoom
-                    sums = [i.name for i in self.items.values() if re.search(r"\d ?%", i.name)]
-                    if not last or not self.alike(now, last) or sums != part:
-                        last, since, part = now, at, sums
+                    why, disk = self.loading(win, True), self.drawn and self.pc.reading(win.hwnd)
+                    self.read_disk = self.read_disk or disk
+                    if not last or not self.alike(now, last) or why or disk:
+                        last, since = now, at
                     calm, names = at - since, [plain(i.name) for i in self.items.values()]
-                    if (before == () or not self.alike(now, before)) and not any(BUSY.search(n) for n in names):
+                    if self.drawn and self.blind:  # no words to go by, but it was busy with the disk and now it isn't
+                        if self.read_disk and calm >= 1.5:
+                            self.log(f"loaded in {at - start:.1f}s: it was reading the disk, before that")
+                            return "waited"
+                    elif (before == () or not self.alike(now, before)) and not why:
                         if want and want in names:
                             if calm >= 0.3:
                                 return "waited"
-                        elif not want and calm >= (1 if len(names) >= 3 else 2.5) and not (self.drawn and self.blind):
+                        elif not want and calm >= (1 if len(names) >= 3 else 2.5):
                             return "waited"
                 except Refused:
                     last = None
@@ -625,6 +732,8 @@ class Hands:
 
     def about_to(self, kind, name):
         """This is about to be pressed. Remember what's on screen now, to see what it changes."""
+        self.gave = ""
+        self.page = self.page if self.dirty else self.pages()
         self.learn()  # what the last one led to, now that this has been found
         self.before = None if self.dirty else self.sight(Window(self.hwnd))
         there, key = {plain(i.name) for i in self.items.values()}, plain(name)
@@ -635,6 +744,15 @@ class Hands:
         if there is not None and not self.drawn and kind in LEARN and ordinary(name) and key not in LEAVING \
                 and settings().get("learn", True):
             self.led = self.app, key, clean(name.split("\t")[0], 40), there
+
+    def opening(self):
+        """An app's window has just opened. What it ends up showing is worth knowing next time."""
+        try:
+            win = self.pc.target()
+        except Refused:
+            return
+        if win.hwnd not in self.had and app_key(win) and settings().get("learn", True):
+            self.led = app_key(win), OPENED, "Opening it", set()
 
     def learn(self, settled=False):
         led, self.led = self.led, None
@@ -807,6 +925,8 @@ class Hands:
                 raise self.missing(name)
             if title and self.dead(time.time() - start):
                 raise self.nothing(time.time() - start)
+            if title and self.all_there(want, win):
+                raise self.not_there(name, time.time() - start)
             self.breathe()
             time.sleep(0.05)
 
@@ -1114,13 +1234,15 @@ class Hands:
             self.pressed = time.time()
         else:
             self.led, self.before = None, () if op in ("open", "url") else None
+            if op == "open":
+                self.opening()
         self.pc.hand_back()
         self.s.ui.put(("status", f"{self.job.name}: {done}" if self.job else f"{self.who} {done}"))
         self.log(done if op != "type" else f"typed {len(a.get('text', ''))} characters")
         return done
 
     def op_open(self, a):
-        name = (a.get("name") or "").strip()
+        name, self.had = (a.get("name") or "").strip(), set(self.pc.all())
         if not name:
             raise Refused("Which app?")
         kind = kind_of(name)
@@ -1355,6 +1477,8 @@ class Hands:
                 raise self.missing(name)
             if op == "wait" and self.dead(waited):
                 raise self.nothing(waited)
+            if op == "wait" and self.all_there(want, win):
+                raise self.not_there(name, waited)
             yield True
         return None
 
@@ -1414,17 +1538,23 @@ class Hands:
             if self.job and self.s.apart and not self.pc.menu_open():
                 yield False
         self.tell("Hit a problem" if problem else f"Done: {done[-1]}" if done else "Done", busy=False)
-        dropped = self.no < self.over
-        if self.s.stop.is_set() or self.stopped or dropped:
-            self.pc.hand_back(final=True)
-            who = "part-way, because you dropped it" if dropped and not self.stopped else "by the user"
-            return [f"Stopped {who}. Done before that: {'; '.join(done) or 'nothing'}."]
-        if not self.expected():
+        if self.halted():
+            return self.halted(done)
+        ready = self.expected()
+        if not ready:
             for _ in self.pc.settling(0.3 if self.drawn else 0.8):  # a game's picture may never go still
                 if self.job and not self.pc.menu_open():  # (another job would close it)
                     yield True
                 else:
                     time.sleep(0.04)
+        last = todo[len(done) - 1] if done else {}
+        if not ready and not problem and not last.get("exact") and last.get("op") in ("click", "key", "open", "url", "type", "wait"):
+            try:
+                yield from self.finishing()
+            except Refused:
+                pass  # the window has gone, or you've pressed Stop
+            if self.halted():
+                return self.halted(done)
         text = f"Done: {'; '.join(done) or 'nothing'}.{problem}\n" + self.wrap(self.describe)
         self.learn(settled=True)
         self.shown = time.time()
@@ -1434,6 +1564,15 @@ class Hands:
             text += ("\nThe open menu has now closed, to give the user their keyboard back. Click the "
                      "menu and then the item you want in the same `do`.")
         return [text, *seen[1:]]
+
+    def halted(self, done=None):
+        """Has it been told to stop? With `done`, what to say about that."""
+        dropped = self.no < self.over
+        if done is None:
+            return self.s.stop.is_set() or self.stopped or dropped
+        self.pc.hand_back(final=True)
+        who = "part-way, because you dropped it" if dropped and not self.stopped else "by the user"
+        return [f"Stopped {who}. Done before that: {'; '.join(done) or 'nothing'}."]
 
     def look(self, args):
         self.check_stop()
@@ -1595,6 +1734,13 @@ def app_key(win):
         else clean(name, 60).lower()
 
 
+def says_busy(it):
+    """Does this say that something's still loading? Not a link, a tab or a sentence that only has the word in it."""
+    name = it.name.strip()
+    found = it.kind not in ("Link", "Tab", "ListItem", "TreeItem", "DataItem", "Document") and len(name) <= 60 and BUSY.search(name)
+    return bool(found and (not name[:found.start()].strip() and len(name.split()) <= 5 or STILL_BUSY.search(name)))
+
+
 def ordinary(name):
     """A button's own name, not something of the user's, like a file, an address or a number."""
     name = name.split("\t")[0].strip()
@@ -1664,6 +1810,13 @@ class Lessons:
 LESSONS = Lessons()
 ALIKE = str.maketrans("058qvw", "osbgyu")  # what pixel letters get mistaken for
 PAIRS = ("rn", "m"), ("vv", "w"), ("l4", "w"), ("cl", "d")  # one blocky letter read as two
+
+
+def unlike(a, b, most=False):
+    """How different two small grey pictures are: on average, or at the spot where that's the `most`."""
+    from PIL import ImageChops, ImageStat
+    gap = ImageChops.difference(a, b)
+    return gap.getextrema()[1] if most else ImageStat.Stat(gap).mean[0]
 
 
 def fold(text):
@@ -1872,7 +2025,7 @@ class PC:
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
             ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
             ("GetAncestor", w.HWND, [w.HWND, w.UINT]), ("IsWindow", w.BOOL, [w.HWND]),
-            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]),
+            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]), ("WindowFromPoint", w.HWND, [w.POINT]),
             ("ScreenToClient", w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
             ("MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
             ("SetWindowPos", w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -1906,6 +2059,7 @@ class PC:
         self.read = {}                 # what it read last: {window: (picture, left, top, the words, when to look again)}
         self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
+        self.bars, self.bars_seen, self.stills, self.disk = {}, {}, {}, {}  # for telling when something has loaded
         self.flat, self.failed = {}, False  # windows with nothing to list: {window: (where and what, found, until when)}
         self.moved = 0.0               # when a window last came forward, because it takes a moment to be drawn
         self.before = {}   # the windows that were open when each of those jobs began waiting
@@ -1931,7 +2085,7 @@ class PC:
         for prop in (30001, 30003, 30005, 30019, 30045):
             self.cache.AddProperty(prop)
         kinds = None
-        for k in KINDS:
+        for k in (*KINDS, 50012):  # and progress bars
             c = self.a.CreatePropertyCondition(30003, k)
             kinds = c if kinds is None else self.a.CreateOrCondition(kinds, c)
         self.cond = self.a.CreateAndCondition(
@@ -2000,6 +2154,25 @@ class PC:
         """Processes whose windows are ours: this one and the voice bar."""
         bar = self.bar()
         return {self.me, self.pid(bar)} if bar else {self.me}
+
+    def covered(self, hwnd, x, y):
+        """Would a click here land in some other window than this one?"""
+        under = self.u.GetAncestor(self.u.WindowFromPoint(self.w.POINT(int(x), int(y))) or 0, 2)
+        if not under or under == hwnd or self.pid(under) in self.ours() | {self.pid(hwnd)}:
+            return False
+        self.over_it = clean(self.info(under).exe or "Another window")
+        return True
+
+    def lift(self, hwnd, on):
+        """Put a window above a game that stays on top of everything, and back. An app like Claude switches itself off
+        while it's completely covered: it can't be read then, or typed into."""
+        if on and self.u.GetWindowLongW(hwnd, -20) & 8:
+            return False  # it's always on top already
+        self.u.SetWindowPos(hwnd, self.w.HWND(-1 if on else -2), 0, 0, 0, 0, 0x0013)
+        if on:
+            log("Claude was behind a full-screen game, so it's on top for a moment")
+            time.sleep(0.15)
+        return True
 
     def dodge(self, x, y):
         """Move the voice bar to the other end of its screen if it covers this point."""
@@ -2308,7 +2481,10 @@ class PC:
         if self.u.GetForegroundWindow() != hwnd:
             self.moved = time.time()
             # Windows only lets a program change focus after it has sent some input.
-            self.send([self.mev(0x0001)])
+            try:
+                self.send([self.mev(0x0001)])
+            except Refused:  # an app that runs as administrator is in front
+                pass
             self.u.SetForegroundWindow(hwnd)
             if self._in_front(hwnd, 0.4):
                 return
@@ -2379,6 +2555,137 @@ class PC:
             self.flat[hwnd] = looks, out, time.time() + (30 if game else 1.5)  # (another app may only be loading)
         return out
 
+    # ----- is it still loading? -----
+    def busy(self, hwnd, items):
+        """Signs, other than what it says, that a window isn't ready: which one, or ""."""
+        if self.u.IsHungAppWindow(hwnd):
+            return "it isn't responding"
+        cls = self.info(hwnd).cls
+        if cls.startswith("Mozilla"):  # its Reload button turns into Stop
+            top = self.rect(hwnd)[1]
+            bar = {plain(i.name) for i in items if i.kind == "Button" and i.rect[1] - top < 200}
+            if "stop" in bar and "reload" not in bar:
+                return PAGE
+        elif cls.startswith("Chrome_"):  # these say so on the page itself, but only once some of it has come
+            page = next((i for i in items if i.kind == "Document" and i.el), None)
+            try:
+                if page and "busy=true" in (page.el.GetCurrentPropertyValue(30102) or ""):
+                    return PAGE
+            except Exception:
+                pass
+            if self.turning(hwnd, items):
+                return PAGE
+        return "a progress bar is moving" if self.filling(hwnd) else ""
+
+    def turning(self, hwnd, items):
+        """Is the circle on a browser's tab going round? That's the only sign while a site hasn't answered yet."""
+        title = self.info(hwnd).title
+        tab = next((i for i in items if i.kind == "Tab" and len(i.name) > 1 and title.startswith(i.name.split(" - ")[0])), None)
+        if not tab or not self.exe(self.pid(hwnd)) in BROWSERS or self.apart_or_buried(hwnd):
+            return False
+        l, t, r, b = tab.rect
+        if r - l < 40 or b - t < 12:
+            return False
+        spot = {"left": l, "top": t, "width": min(r - l, int((b - t) * 1.3)), "height": b - t}
+        try:
+            one = self._grab(spot).convert("L")
+            time.sleep(0.06)
+            return unlike(one, self._grab(spot).convert("L"), True) > 20
+        except Exception:
+            return False
+
+    def filling(self, hwnd):
+        """Is one of its progress bars filling up, or going round? One that stays put is a paused song or a full disk,
+        and one that would take minutes is a playing song or a big download: Claude shouldn't be kept for those."""
+        now, was, new, found = time.time(), self.bars_seen.get(hwnd, {}), {}, False
+        for _, rect, value in self.bars.get(hwnd, []):
+            since, first, last, moved, look = was.get(rect[:2], (now, value, value, 0.0, None))
+            if value > last:
+                left = (100 - value) / max((value - first) / max(now - since, 0.05), 0.01)
+                moved = now if left < 60 else moved
+            elif value < last:  # started again
+                since, first = now, value
+            elif value in (0, 50) and not self.apart_or_buried(hwnd):  # with nothing to go by (0, or 50 in Firefox), does it
+                # go round? One that's part full doesn't count: Windows makes those shimmer even when they're standing still
+                try:
+                    l, t, r, b = rect
+                    pic = self._grab({"left": l, "top": t, "width": max(r - l, 8), "height": max(b - t, 4)}).convert("L").resize((48, 8))
+                except Exception:
+                    pic = None
+                moved = now if pic and look and unlike(pic, look) > 2 else moved
+                look = pic
+            new[rect[:2]] = since, first, value, moved, look
+            found = found or now - moved < 0.5 or now - since < 0.35  # it has only just come up: does it move?
+        self.bars_seen[hwnd] = new
+        return found
+
+    def apart_or_buried(self, hwnd):
+        """Its picture can't be trusted: another window may be in front."""
+        return self.s.apart or self.u.GetForegroundWindow() != hwnd
+
+    def still_for(self, hwnd):
+        """For how many seconds the window's picture hasn't moved at all, looking since the last time this was asked.
+        0 if that can't be seen."""
+        if self.apart_or_buried(hwnd):
+            return 0
+        l, t, r, b = overlap(self.rect(hwnd), self.screen_box()) or (0, 0, 0, 0)
+        if r - l < 60 or b - t < 60:
+            return 0
+        try:
+            pic = self._grab({"left": l, "top": t, "width": r - l, "height": b - t}).convert("L").resize((128, 72))
+        except Exception:
+            return 0
+        now, (at, since, look) = time.time(), self.stills.get(hwnd, (0, 0, None))
+        if look is None or now - at > 1.5 or unlike(pic, look, True) > 8:
+            since = now
+        self.stills = {hwnd: (now, since, pic)}
+        return now - since
+
+    def empty(self, hwnd, items):
+        """Has a new window got nothing in it yet? In a browser, the page is what counts."""
+        page = next((i for i in items if i.kind == "Document"), None) if self.web(hwnd) else None
+        if page:
+            return not any(i is not page and i.name and inside(page.rect, *i.centre) for i in items)
+        return sum(bool(i.name) and plain(i.name) not in FURNITURE for i in items) < 2 and not any(
+            i.kind in TYPING for i in items)
+
+    def used(self, pid):
+        """(when a program started, the bytes it has read), or None if Windows won't say."""
+        c, k = self.c, self.k
+        h = k.OpenProcess(0x1000, False, pid)
+        if not h:
+            return None
+        try:
+            io, at = (c.c_ulonglong * 6)(), (c.c_ulonglong * 4)()
+            part = lambda n: c.byref(at, 8 * n)  # noqa: E731
+            if k.GetProcessIoCounters(self.w.HANDLE(h), io) and k.GetProcessTimes(self.w.HANDLE(h), part(0), part(1), part(2), part(3)):
+                return at[0] / 1e7 - 11644473600, io[3]
+        finally:
+            k.CloseHandle(h)
+        return None
+
+    def reading(self, hwnd):
+        """Is a game reading a lot from the disk, as it does while it loads?"""
+        pid, now = self.pid(hwnd), time.time()
+        at, had, rate = self.disk.get(pid, (0, 0, 0))
+        if now - at > 0.3:
+            got = self.used(pid)
+            if not got:
+                return False
+            rate = (got[1] - had) / (now - at) if at and now - at < 3 else 0
+            self.disk = {pid: (now, got[1], rate)}
+        return rate > 4e6
+
+    def starting(self, hwnd, since):
+        """Has this window's program just started another one, like a launcher starting its game?"""
+        mine, exe = self.pid(hwnd), self.exe(self.pid(hwnd))
+        for pid, parent in self.parents().items():
+            if parent == mine and pid != mine and self.exe(pid) not in ("", exe, "conhost.exe"):
+                got = self.used(pid)
+                if got and got[0] > since - 1:
+                    return True
+        return False
+
     def wake(self, hwnd):
         """Browsers and apps built on them only list what's on the page once asked like this."""
         pages = []
@@ -2396,15 +2703,29 @@ class PC:
                     self.u.SendMessageTimeoutW(h, 0x003D, 0, ask, 2, 300, None)
         return pages
 
+    @staticmethod
+    def full(el):
+        """How full a progress bar is, out of 100."""
+        try:
+            low, high, now = (float(el.GetCurrentPropertyValue(p)) for p in (30049, 30050, 30047))
+            return 100 * (now - low) / (high - low) if high > low else 0.0
+        except Exception:
+            return 0.0
+
     def _scan(self, roots):
         self.failed = False
-        out, had = [], set()  # a menu can be found twice: in its own window and its parent
+        out, had, bars = [], set(), []  # a menu can be found twice: in its own window and its parent
         for h in roots:
             try:
                 arr = self.a.ElementFromHandle(h).FindAllBuildCache(4, self.cond, self.cache)
                 for i in range(min(arr.Length, MAX_ITEMS * 3)):
-                    it = self.item(arr.GetElement(i))
+                    el = arr.GetElement(i)
+                    it = self.item(el)
                     l, t, r, b = it.rect
+                    if it.kind == "Item":  # a progress bar: only for telling when something has loaded
+                        if r > l and b > t and len(bars) < 6:
+                            bars.append((it.name, it.rect, self.full(el)))
+                        continue
                     same = (it.kind, it.name, it.rect)
                     if r > l and b > t and (it.name or it.kind != "Text") and same not in had:
                         had.add(same)
@@ -2414,6 +2735,9 @@ class PC:
                 if h not in self.grumbled:  # once is enough: a game says the same every time
                     self.grumbled.add(h)
                     log(f"scan: {type(e).__name__}: {str(e)[:120]}")
+        self.bars, seen = {roots[-1]: bars}, self.bars_seen.setdefault(roots[-1], {})
+        for _, rect, value in bars:  # so that one that was there before a click is known to have been
+            seen.setdefault(rect[:2], (time.time(), value, value, 0.0, None))
         # The same words often appear as a button and as the text inside it.
         named = {(i.name, i.centre[1] // 30) for i in out if i.kind != "Text"}
         out = [i for i in out if i.kind != "Text" or (i.name, i.centre[1] // 30) not in named]
@@ -4415,6 +4739,9 @@ class Bar:
 
     def place(self):
         mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
+        if self.mode == "strip" and self.gaming() and len(screens()) > 1 and self.before and self.pc:  # where the game isn't
+            l, t, r, b = self.pc.rect(self.before)
+            mine = [s for s in screens() if not inside(s, (l + r) // 2, (t + b) // 2)] or mine
         l, t, r, b = mine[0]
         w, h = self.sizes[self.mode or "panel"]
         h += self.extra() if self.mode == "strip" else 0
@@ -4784,6 +5111,7 @@ class Bar:
                 return
         except Refused as e:
             problem = str(e)
+            log(f"not sent: {problem}")
         except Exception as e:
             log(f"send: {type(e).__name__}: {e}")
             problem = "Something went wrong."
@@ -4896,10 +5224,25 @@ class Bar:
             if not self.pending and self.s.transcribing <= 0:
                 self.say(self.speech)
 
+    game = heard_key = 0.0  # when you last talked over a full-screen game, and when hooks() last saw Ctrl+Alt+H
+    hidden = False          # did only Windows see the last one?
+    woken = frozenset()     # the Claude app's window, once it has been read while you could see it
+    wakes, wake_at = 0, 0.0  # how often that didn't work, and when to try again
+
     def summon(self, talk=True):
         """Ctrl+Alt+H: open the pop-up and listen. Again: stop listening and send."""
+        game = self.playing() if talk else None
+        if talk:  # for problem reports: "nothing happened"
+            log("Ctrl+Alt+H" + (", over a full-screen game" if game else "") + (", which hides its keys" if self.hidden else "")
+                + ("" if self.can_talk() else ", but talking is switched off" if self.talk == "off" else
+                   ", but talking is only on while the Hands window is open") + ("" if self.ears.model else ", but still loading"))
+            self.hidden = False
         if not self.can_talk():  # switched off in Settings, so stay out of the way
+            if game and self.talk != "off":
+                self.chime("no")
             return
+        if game:
+            return self.over_game(game)
         if talk and self.ears.on and self.mode != "panel":  # "While I talk", down to the strip
             self.toggle_mic()
             self.tell("Stopped listening.", 4)
@@ -4914,6 +5257,22 @@ class Bar:
         self.show("panel", focus=True)
         if talk:
             self.toggle_mic()
+
+    def over_game(self, game):
+        """The same with a full-screen game in front: by ear, and without taking the keyboard from it."""
+        if self.ears.on:
+            self.toggle_mic()  # that sends it, and then there's a sound
+            return
+        self.game, self.before = time.time(), game  # so it gets put back in front afterwards
+        if not self.ears.model:
+            self.chime("no")
+            self.tell(self.speech)
+            return
+        self.show("strip")
+        self.toggle_mic()
+        if self.ears.on:
+            self.say("Listening. Stop talking and it sends itself.")
+        self.chime("listening" if self.ears.on else "no")
 
     def stop(self):
         with self.words:  # nothing about an earlier message can be posted after this
@@ -4951,9 +5310,11 @@ class Bar:
         esc, mic = [0.0], [0.0]
 
         def on_key(msg, data):
+            now = time.time()
+            if data.vkCode in (72, 88):  # seen here, so the other way of hearing it isn't needed: see shortcuts()
+                self.heard_key = now
             if data.flags & 0x10 or msg not in (0x100, 0x104):  # typed by a program, or a key-up
                 return
-            now = time.time()
             if data.vkCode == 27:
                 if 0.05 < now - esc[0] < 1:
                     self.s.ui.put(("stop", None))
@@ -4963,6 +5324,68 @@ class Bar:
                     self.s.ui.put(("mic", None))
                 mic[0] = now
         keyboard.Listener(win32_event_filter=on_key).start()
+        threading.Thread(target=self.shortcuts, daemon=True).start()
+
+    def shortcuts(self):
+        """Ctrl+Alt+H once more, through Windows itself: a game that runs as administrator hides its keys from hooks().
+        And Ctrl+Alt+X to stop, while a full-screen game is in front and could be hiding Esc too."""
+        import ctypes
+        from ctypes import wintypes
+        u, m, on = ctypes.WinDLL("user32"), wintypes.MSG(), {}
+        while True:
+            try:
+                game = self.playing()
+                for n, key, want in ((1, 72, self.talk != "off"), (2, 88, bool(game))):
+                    if want and not on.get(n):  # 0x4003: ctrl and alt, and holding it down counts once
+                        on[n] = bool(u.RegisterHotKey(None, n, 0x4003, key))
+                    elif not want and on.pop(n, None):
+                        u.UnregisterHotKey(None, n)
+                end = time.time() + 1
+                while time.time() < end:
+                    while u.PeekMessageW(ctypes.byref(m), None, 0, 0, 1):
+                        if m.message == 0x0312:
+                            time.sleep(0.05)
+                            self.pressed(m.wParam)
+                    time.sleep(0.03)
+            except Exception as e:
+                log(f"shortcuts: {type(e).__name__}: {e}")
+                time.sleep(5)
+
+    def pressed(self, which):
+        if which == 2:
+            self.s.ui.put(("stop", None))
+        elif time.time() - self.heard_key > 0.5:  # hooks() didn't get it
+            self.hidden = True
+            self.s.ui.put(("mic", None))
+
+    def playing(self):
+        """The full-screen game in front, or None. It may cover the pop-up, and taking its keyboard could minimise it."""
+        if sys.platform != "win32":
+            return None
+        import ctypes
+        u = ctypes.WinDLL("user32")
+        u.GetForegroundWindow.restype = ctypes.c_void_p
+        h = u.GetForegroundWindow()
+        if not h:
+            return None
+        cls, box, style = ctypes.create_unicode_buffer(100), (ctypes.c_long * 4)(), u.GetWindowLongW(ctypes.c_void_p(h), -16)
+        u.GetClassNameW(ctypes.c_void_p(h), cls, 100)
+        u.GetWindowRect(ctypes.c_void_p(h), box)
+        if cls.value in SHELL or cls.value.startswith(("Chrome_", "Mozilla", "TkTop", "ApplicationFrame")) or style & 0x00C00000 == 0x00C00000:
+            return None  # the desktop, a video in a browser, or an ordinary window
+        l, t, r, b = box
+        return h if any(l <= s[0] and t <= s[1] and r >= s[2] and b >= s[3] for s in screens()) else None
+
+    def chime(self, kind):
+        """A short sound, for when the pop-up may be out of sight behind a game."""
+        def play():
+            try:
+                import winsound
+                for pitch, ms in {"listening": ((660, 70), (880, 90)), "sent": ((880, 70),), "no": ((300, 200),)}[kind]:
+                    winsound.Beep(pitch, ms)
+            except Exception as e:
+                log(f"chime: {type(e).__name__}: {e}")
+        threading.Thread(target=play, daemon=True).start()
 
     # ----- keeping up to date -----
     def pump(self):
@@ -4985,6 +5408,8 @@ class Bar:
             elif kind == "sent":
                 self.before, self.claude_at = None, time.time()
                 self.tell("Sent. Claude is on it...", 20)
+                if self.gaming():
+                    self.chime("sent")
             elif kind == "heard":
                 if STOP_ONLY.match(data):  # acts at once, without waiting for you to finish
                     self.stop()
@@ -5006,7 +5431,11 @@ class Bar:
                     self.ears.forget()
                 text = " ".join([text, *self.pending])
                 self.pending.clear()
-                self.show("panel", focus=True)
+                if self.gaming():
+                    self.chime("no")
+                    self.show("panel")  # there when you leave the game
+                else:
+                    self.show("panel", focus=True)
                 self.listening(text)
                 self.say(f"Not sent. {problem} Press Enter to try again.", self.HOT)
             elif kind == "mic":
@@ -5088,7 +5517,13 @@ class Bar:
             self.ears.forget()
             self.show("strip")
             self.tell("Done.", 4)
+            if self.gaming():
+                self.chime("sent")
         return False
+
+    def gaming(self):
+        """Was the last thing said over a full-screen game?"""
+        return time.time() - self.game < 180
 
     def _instant(self, a, number):
         """True if it's done. Anything else goes to Claude as usual."""
@@ -5140,6 +5575,26 @@ class Bar:
                 self.send_now = False
             self.send(text)
 
+    def _wake_claude(self):
+        """The Claude app only lists what's in it once it has been read while you can see it. So read it once, early:
+        behind a full-screen game would be too late."""
+        try:
+            pc = self.pc
+            if any(pc.u.IsWindow(h) for h in self.woken) or time.time() < self.wake_at:
+                return
+            hwnd = claude_window(pc)
+            if hwnd and not pc.u.IsIconic(hwnd):
+                l, t, r, b = pc.rect(hwnd)
+                if pc.covered(hwnd, (l + r) // 2, (t + b) // 2):
+                    return
+                if lowest_box(pc.scan(hwnd), b - t):
+                    self.woken, self.wakes = {hwnd}, 0
+                else:  # it often takes two goes. Some pages have no message box, so don't keep reading them
+                    self.wakes += 1
+                    self.wake_at = time.time() + (60 if self.wakes > 4 else 0)
+        except Exception as e:
+            log(f"wake: {type(e).__name__}: {e}")
+
     def check(self):
         """Once a second: a lost mic, a screen changed by Claude, or Claude itself closing."""
         try:
@@ -5149,6 +5604,8 @@ class Bar:
             self.pick_screen(saved_screen(), quiet=True)
             self.catch_up()
             self.ticks = getattr(self, "ticks", 0) + 1
+            if self.ticks % 4 == 0 and self.pc and sys.platform == "win32" and (not self.sending or self.sending.done()):
+                self.pool.submit(self._wake_claude)
             idle = not self.mode and not self.ears.on and (not self.sending or self.sending.done())
             if self.ticks % 10 == 0 and idle:
                 if version_of(Path(__file__).read_text(encoding="utf-8")) > version_of(f'VERSION = "{VERSION}"'):
@@ -5220,17 +5677,38 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     pc.focus(hwnd)
     if pc.u.GetForegroundWindow() != hwnd:
         raise Refused("Couldn't bring the Claude app to the front.")
+    l, t, r, b = pc.rect(hwnd)
+    lifted = any(pc.covered(hwnd, (l + r) // 2, y) for y in ((t + b) // 2, b - 60)) and pc.lift(hwnd, True)
+    try:
+        return _type_into(pc, hwnd, text, wanted, ready, lifted)
+    finally:
+        if lifted:
+            pc.lift(hwnd, False)
+
+
+def _type_into(pc, hwnd, text, wanted, ready, lifted, nudged=False):
     # (your window and mouse are put back afterwards, by the caller)
     _, t, _, b = pc.rect(hwnd)
-    seen, end = pc.scan(hwnd), time.time() + 4
+    seen, end = pc.scan(hwnd), time.time() + (2 if lifted and not nudged else 4)
     while not (box := lowest_box(seen, b - t)) and time.time() < end:  # the app lists its contents a moment after being asked
         time.sleep(0.25)
         seen = pc.scan(hwnd)
     if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
+        if pc.covered(hwnd, *box.centre):  # a click would land in the game
+            raise Refused(f"{pc.over_it} is covering the Claude app.")
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:
+        if lifted and not nudged:  # it hasn't been read since it opened, and that only works once it's really showing
+            for how in (6, 9):  # minimise, and back
+                pc.u.ShowWindow(hwnd, how)
+                time.sleep(0.4)
+            pc.warmed.clear()
+            pc.focus(hwnd)
+            return _type_into(pc, hwnd, text, wanted, ready, lifted, True)
+        if lifted:
+            raise Refused("Couldn't find Claude's message box behind the game.")
         log("no message box found, typing anyway")
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:
