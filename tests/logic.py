@@ -52,6 +52,13 @@ class Fake:
     def settle(s,*a): pass
     def settling(s,*a): s.settle(); return iter(())
     def menu_open(s): return False
+    def all(s): return []
+    sign,quiet_for,blank,disk,child='',0,False,False,False   # what it looks like while something loads
+    def busy(s,x,items): return s.sign
+    def still_for(s,x): return s.quiet_for
+    def empty(s,x,items): return s.blank
+    def reading(s,x): return s.disk
+    def starting(s,x,since): return s.child
     def ask(s,q): s.asked.append(q); return s.ans
     def belongs(s,x,to): return x==to
     def question(s,mine=False): return None
@@ -685,6 +692,59 @@ for job in (None,h.Job('a')):
     H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_3=('Starting','x'),_15=('Worlds','x')); t,out=timed(H,P,{'op':'wait','name':'Worlds','seconds':5}); assert 'found Worlds' in out,(t,out)
     H,p=app_(start=('Play','x')); as_job(H,p,job); do(H,P); t,out=timed(H,{'op':'wait','name':'Worlds','seconds':1.5}); assert t>=1.4 and 'appeared' in out,(t,out)   # it looked, and wants to wait
 h.DEAD_CLICK=keep_
+# knowing when something has loaded, without Claude having to ask
+def later(s_,f): t_=threading.Timer(s_,f); t_.daemon=True; t_.start()
+T_=lambda n: I('Text',n,rect=(0,90,300,110))
+H,p=app_(start=('Play','x')); after(H,p,_0=('A','B','C')); t,out=timed(H,P); assert t<.5 and '] Button A' in out,t                       # nothing's loading: as quick as ever
+for job in (None,h.Job('a')):   # still loading when the steps are done: Claude gets the finished screen
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_0=(T_('Loading...'),'x'),_8=('Worlds','Back','New')); t,out=timed(H,P); assert .7<t<1.6 and '] Button Worlds' in out and 'Loading' not in out,(t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); p.click=lambda *a: (p.show('Top','x'),setattr(p,'sign','the page is still loading'),later(.8,lambda: (p.show('Top','Rest'),setattr(p,'sign','')))); t,out=timed(H,P); assert .7<t<1.6 and '] Button Rest' in out,(t,out)
+    assert 'the page is still loading, before that' in h.LOG.read_text()
+    H,p=app_(start=('Play','x')); as_job(H,p,job); p.click=lambda *a: setattr(p,'sign','the page is still loading'); later(.5,H.s.stop.set); t,out=timed(H,P); assert t<1 and 'Stopped by the user' in out,(t,out)   # Stop works while it holds on
+H,p=app_(start=('Play','x')); after(H,p,_0=('Got 5%','x'),_5=('Got 30%','x'),_10=('Got 60%','x'),_14=('Done','x')); do(H,P,W_(.2)); t,out=timed(H,W_(.4)); assert '] Button Done' in out or 'Done' in out,(t,out)   # a percentage going up
+D_=lambda n: I('Document',n,rect=(0,30,300,300))   # the browser says it's done just before the new page is on the list
+H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign','')),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)
+H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign',''))); t,out=timed(H,P); assert 1.5<t<2.4,t   # the same page again
+H,p=app_('firefox.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: (setattr(p,'sign',''),p.show('Play'))),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)   # no page at all for a moment
+# what mustn't count: a link or a tab, a sentence, a heading that never moves, what was there already, a percentage that's only different, and one going down
+B_=h.says_busy
+for k_,n_ in (('Link','Loading docks near me'),('Tab','Loading'),('Text','How to stop Windows from updating by itself at night'),('Text','The starting line-up'),('Text','Savings'),('Document','Loading'),('Text','Now installing is easy, please read on for the whole story of how')): assert not B_(I(k_,n_)),n_
+for k_,n_ in (('Text','Loading...'),('Text','Loading terrain'),('Button','Saving…'),('Words','Preparing spawn area: 45%'),('Text','Please wait'),('Text','Minecraft is starting...'),('Text','Just a moment...')): assert B_(I(k_,n_)),n_
+H,p=app_(start=('Play','x')); p.quiet_for=3; after(H,p,_0=(T_('Building regulations'),'x')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play',T_('Updating...'))); H.describe(True); after(H,p,_0=('A',T_('Updating...'))); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','Zoom 100%')); H.describe(True); after(H,p,_0=('A','Battery 80%')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','Battery 81%')); H.describe(True); after(H,p,_0=('A','Battery 80%')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','x')); t,out=timed(H,P,W_(1,exact=True)); assert 1<=t<1.4,t
+# a sign that's always there holds things up twice, and then it's no sign of anything
+keep_,h.HOLD_ON=h.HOLD_ON,.4; H,p=app_(start=('Play','x')); p.sign='a progress bar is moving'
+ts=[]
+for _ in range(3): ts.append(timed(H,P)[0])
+assert ts[0]>.4 and ts[1]>.4 and ts[2]<.3,ts; assert 'still loading after' in h.LOG.read_text(); h.HOLD_ON=keep_
+# an app that has just opened: wait for it to show something, and next time for what it showed before
+def opens(H,p,*names,wait=.5,blank=True):
+    p.blank=blank; p.show(*([] if blank else ['Splash','Welcome'])); p.all=lambda: [9]
+    def launch(n): p.all=lambda: [9,10]; p.win=h.Window(10,'paint.exe','Paint',''); later(wait,lambda: (p.show(*names),setattr(p,'blank',False))); yield True; return n
+    p.launching=launch
+O_={'op':'open','name':'paint'}
+h.LEARNED.unlink(missing_ok=True); H,p=app_(); opens(H,p,'Brush','Eraser','Colours'); t,out=timed(H,O_); assert .4<t<1.2 and 'Eraser' in out,(t,out)
+assert 'Eraser' in h.LEARNED.read_text() and h.OPENED in h.LEARNED.read_text(); H,p=app_(start=('Brush','x')); assert 'pening' not in H.describe(True)
+H,p=app_(); opens(H,p,'Brush','Eraser','Colours',blank=False); t,out=timed(H,O_); assert .4<t<1.2 and 'Eraser' in out,(t,out)   # it isn't blank, but it isn't what it showed last time either
+H,p=app_(); opens(H,p,'Brush','Eraser','Colours',wait=0); p.settle=lambda: 1/0; t,out=timed(H,O_); assert 'Eraser' in out,out      # already there: no waiting to see
+H,p=app_('chrome.exe'); opens(H,p,'Brush','Eraser'); p.win=h.Window(9,'chrome.exe','x',''); was=h.LEARNED.read_text(); do(H,{'op':'url','url':'https://a.com'}); assert h.LEARNED.read_text()==was
+h.LEARNED.unlink(missing_ok=True)
+# a name that isn't coming: once everything else has loaded, Claude is told, instead of waiting it out
+keep_,h.ALL_THERE=h.ALL_THERE,(.6,.9); N_=lambda n,s_=6: {'op':'wait','name':n,'seconds':s_}
+for job in (None,h.Job('a')):
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New')); t,out=timed(H,P,N_('Zebra')); assert .7<t<2 and 'finished loading' in out and '] Button Worlds' in out,(t,out)
+    t,out=timed(H,N_('Zebra',1.5)); assert t>=1.4 and 'appeared' in out,(t,out)                                                             # it wants to wait anyway
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New'),_6=('Worlds','Zebra','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
+    for k_,v_ in (('sign','a progress bar is moving'),('child',True)):                                                                    # still loading, or a launcher is starting its game
+        H,p=app_(start=('Play','x')); as_job(H,p,job); setattr(p,k_,v_); after(H,p,_2=('Worlds','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out and t>1.8,(k_,t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Launching...','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
+h.ALL_THERE=keep_
+# a game whose words can't be read: it was busy with the disk, and now it isn't
+H,p=app_(start=()); p.win=h.Window(9,'game.exe','Game','GLFW30'); p.shot=lambda: (Image.new('RGB',(2560,1440)),-100,0); H.describe(True); p.disk=True; later(.6,lambda: setattr(p,'disk',False)); t,out=timed(H,W_(8)); assert 2<t<3.5,(t,out)
+H,p=app_(start=()); p.win=h.Window(9,'game.exe','Game','GLFW30'); H.describe(True); t,out=timed(H,W_(2)); assert t>=2,t                    # nothing to go by: the whole pause
 print('waits ok')
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
@@ -789,6 +849,17 @@ b.entry=type('E',(),{'delete':lambda *a: None})(); b.mic=type('M',(),{'config':l
 for mode,open_,can in (('off',False,False),('off',True,False),('app',False,False),('app',True,True),('always',False,True),('nonsense',False,True)):
     h.save_settings(talk=mode,live=False,cursors=True); up_[0]=open_; b.mode=''; b.catch_up(); b.summon(); assert (b.ears.on,b.mode)==(can,'panel' if can else ''),(mode,open_)
     b.ears.on=False; b.mode='strip'; b.toggle_mic(); assert b.ears.on==can; b.ears.on=False
+# over a full-screen game: by ear, without taking the keyboard, and pressing it again sends
+h.save_settings(talk='always'); b.catch_up(); rang,shown_=[],[]; show_=b.show; b.chime=rang.append; b.playing=lambda: 77; b.tell=lambda *a: None; b.show=lambda m,focus=False: (setattr(b,'mode',m),shown_.append((m,focus)))
+b.mode=''; b.summon(); assert b.ears.on and shown_==[('strip',False)] and rang==['listening'] and b.before==77 and b.gaming() and 'over a full-screen game' in h.LOG.read_text()
+b.summon(); assert not b.ears.on and b.send_now and len(shown_)==1; b.send_now=False
+b.mode='panel'; b.summon(); assert b.ears.on and b.mode=='strip' and shown_[-1]==('strip',False); b.summon(); b.send_now=False   # even if it was open already
+b.ears.model=None; b.mode=''; b.summon(); assert not b.ears.on and rang[-1]=='no'; b.ears.model=1
+h.save_settings(talk='app'); up_[0]=False; b.catch_up(); rang.clear(); b.mode=''; b.summon(); assert rang==['no'] and not b.ears.on and 'only on while the Hands window is open' in h.LOG.read_text()   # it says why nothing happened
+h.save_settings(talk='off'); b.catch_up(); rang.clear(); b.summon(); assert not rang and not b.ears.on
+b.game=0.0; del b.playing,b.chime; b.show=show_; b.before=None; assert not b.gaming()
+# Ctrl+Alt+H reaches it twice, by two routes, and counts once. If a game hid it from one of them, the other will do
+b.heard_key=time.time(); b.pressed(1); assert b.s.ui.empty(); b.heard_key=0; b.pressed(1); assert b.s.ui.get_nowait()==('mic',None) and b.hidden; b.hidden=False; b.pressed(2); assert b.s.ui.get_nowait()==('stop',None)
 h.save_settings(talk='app'); up_[0]=True; b.mode=''; b.catch_up(); b.summon(); assert b.ears.on; up_[0]=False; b.pending=['half a']; b.catch_up(); assert not b.ears.on and not b.mode and not b.pending   # closing the window ends it, and nothing half-said is sent
 b.mode='strip'; b.catch_up(); assert b.mode=='strip'
 h.save_settings(talk='off'); e_=h.Ears(h.Shared()); seen__=[]; e_.load=lambda: seen__.append(1); threading.Thread(target=e_.work,daemon=True).start(); time.sleep(.3); assert not seen__; h.save_settings(talk='always'); time.sleep(1.2); assert seen__   # off: no speech model in memory until it's wanted

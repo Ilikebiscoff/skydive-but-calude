@@ -18,7 +18,8 @@ is also where Hands looks for updates.
 
 | Control | What it does |
 |---|---|
-| Ctrl+Alt+H | Open the pop-up and talk. Press again to send straight away. In Settings, **Talking** can be off, or work only while the Hands window is open |
+| Ctrl+Alt+H | Open the pop-up and talk. Press again to send straight away. Over a full-screen game the pop-up may be hidden, so listen for the sound: a rising one means it's listening, a short one means it's sent, and a low one means it couldn't. In Settings, **Talking** can be off, or work only while the Hands window is open |
+| Ctrl+Alt+X | Stop, while a full-screen game is in front. (Esc twice works too, unless the game hides it) |
 | While I talk | Turn on to have Claude start on each sentence while you're still talking |
 | Esc | Hide the pop-up |
 | Esc twice, or Stop | Stop what Claude is doing |

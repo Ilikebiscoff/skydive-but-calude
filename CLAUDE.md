@@ -124,9 +124,19 @@ release from the live download, on the `scan` branch: after publishing, move `OL
 the published one, in `results/speed.txt`. `Hands.quick()` re-checks one listed thing (`PC.again`) instead of
 re-reading the window, and falls back to a full read if in any doubt. `tests/see.py` times ways of seeing. Most of the rest is Claude thinking, so save round trips.
 
-**Waiting:** `wait` without a name is the most it can take: `pausing()` ends it once the screen differs from `before` and has settled,
-unless it says `BUSY` or the wait is `exact` (a delay the user asked for). `dead()` gives up early when a click changed nothing.
-`Server.share()` hands back a slow job while another has nothing to do.
+**Knowing when it has loaded:** `Hands.loading()` says why a window isn't ready, from what it says (`says_busy`), a percentage
+going up, and `PC.busy()`: a progress bar that moves, a browser's page (Firefox's Reload button turns into Stop; Chrome and Edge put
+`busy=true` on the page, and before the site answers only the circle on the tab turns), or a frozen app. `finishing()` keeps the answer
+to a `do` back while it's loading, up to `HOLD_ON`, because another look and think by Claude takes longer. A sign that never ends
+twice in a row in an app is ignored there (`doubts`). `all_there()` ends a `wait` for a name that isn't coming. `pausing()` ends a
+`wait` without a name, unless it's `exact` (a delay the user asked for); a game that can't be read has only its disk use to go by.
+`dead()` gives up early when a click changed nothing. `Server.share()` hands back a slow job while another has nothing to do.
+`tests/loading.py` checks all this on real browsers, where each page knows when it's really ready.
+
+**Over a full-screen game** (`Bar.playing()`), the pop-up may be hidden behind it and taking the keyboard can minimise it, so
+`over_game()` works by ear: `chime()` for listening, sent and no. A game that runs as administrator hides its keys from `hooks()`, so
+`shortcuts()` also registers Ctrl+Alt+H with Windows, and Ctrl+Alt+X (stop) while a game is in front. Never act inside online games
+or hook into one: anti-cheat could ban the user.
 
 **Speed comes first** (the owner's words: "all we care about is improving the speed"), but never by dropping a check or Stop.
 `Line` lets a job that's ready to act go ahead of ones only checking. `settling()` watches just the window being used, in pieces.
