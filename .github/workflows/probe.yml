@@ -5,9 +5,11 @@ jobs:
   look:
     runs-on: windows-latest
     timeout-minutes: 9
-    strategy: {fail-fast: false, matrix: {v: ['loading.py src', 'fullscreen.py'], n: [1, 2, 3], exclude: [{v: fullscreen.py, n: 3}]}}
+    strategy: {fail-fast: false, matrix: {v: ['loading.py src', 'fullscreen.py'], n: [1, 2]}}
     steps:
       - uses: actions/checkout@v4
+      - shell: bash
+        run: mkdir tmpe && cd tmpe && npm init -y >/dev/null && npm i electron >/dev/null 2>&1; node node_modules/electron/install.js; cp -r node_modules/electron/dist ../fake && mv ../fake/electron.exe ../fake/claude.exe; ls ../fake | head -3
       - shell: pwsh
         run: |
           New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Edge -Force | Out-Null
