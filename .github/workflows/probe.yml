@@ -5,7 +5,7 @@ jobs:
   look:
     runs-on: windows-latest
     timeout-minutes: 9
-    strategy: {fail-fast: false, matrix: {v: ['loading.py src'], n: [1]}}
+    strategy: {fail-fast: false, matrix: {v: ['beside.py src', 'beside.py src220', 'loading.py src', 'fullscreen.py'], n: [1]}}
     steps:
       - uses: actions/checkout@v4
       - shell: bash
@@ -22,12 +22,3 @@ jobs:
           uv pip install -q numpy pillow mss "pynput>=1.8" "comtypes>=1.4" "mcp<2" winrt-Windows.Foundation==3.2.1 winrt-Windows.Foundation.Collections==3.2.1 winrt-Windows.Globalization==3.2.1 winrt-Windows.Graphics.Imaging==3.2.1 winrt-Windows.Media.Ocr==3.2.1 winrt-Windows.Storage.Streams==3.2.1
           New-Item -ItemType Directory -Force "$env:USERPROFILE\.hands" | Out-Null
           .venv\Scripts\python tests\${{ matrix.v }}
-  exe:
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with: {ref: 397bcd03e14b9d9fc45463faae47c813a4584791}
-      - run: python build.py; (Get-FileHash Hands.exe).Hash
-      - uses: actions/upload-artifact@v4
-        with: {name: exe, path: "Hands.*"}

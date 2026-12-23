@@ -32,6 +32,7 @@ import collections
 import concurrent.futures
 import dataclasses
 import difflib
+import heapq
 import io
 import itertools
 import json
@@ -85,7 +86,7 @@ BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting
 STILL_BUSY = re.compile(r"(\.\.\.|…|\d ?%)\W*$")
 HOLD_ON = 10                 # seconds `do` keeps its answer back while the screen is still loading, without being asked
 ALL_THERE = (4, 6)           # seconds a loaded screen has to stay the same before a name isn't coming. The second is for games
-PAGE, EMPTY = "the page is still loading", "it's still empty"
+PAGE, EMPTY, UNOPENED = "the page is still loading", "it's still empty", "its window hasn't come up yet"
 SURE = ("a progress bar is moving", PAGE, "it isn't responding", "it says it's loading",
         "a percentage is changing")  # the rest are only a guess, so they hold things up for half as long
 OPENED = "(opened)"          # what an app shows once it's open, among the things learned about it
@@ -117,6 +118,7 @@ SKIP = {"claude.exe"}  # the Claude app itself, which is in front while you type
 SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}  # desktop and taskbar
 STOP_ONLY = re.compile(r"^\W*(stop|cancel|abort)(\W+(it|that|now|everything|please|stop))*\W*$", re.I)
 # "While I talk" sends a sentence once it's finished. Ending in one of these means it isn't.
+DOZY = 2                     # a pause after "open the" is thinking, so wait this many times as long
 UNFINISHED = re.compile(r"\b(a|an|the|my|your|his|her|their|this|and|or|but|so|then|to|for|from|with|of|in|on|"
                         r"at|by|into|about|called|named|saying|says|if|when|because|um|uh|er|like|that|next|also|"
                         r"some|is|are|please|can you|could you|i want|i want you)\W*$", re.I)
@@ -145,6 +147,7 @@ POINTING = re.compile(r"\b(this(?! (morning|afternoon|evening|week|weekend|month
                       r"\b(right|over|in|from|to|up|down|it) (here|there)\b|\bthat (one|button|thing)\b|"
                       r"\b(what|who)('s|’s| is| does| was) that\b|\b(here|that)\W*$", re.I)
 ASK = "Use the Hands tools: "  # starts every message, or Claude may pick its own computer control
+ALONGSIDE = "(Keep what you were doing going. This is separate, so do it at the same time, as its own job.) "  # after ASK, if you're busy
 AGENTS = "These are separate things, so call do_together with one job for each: "  # after ASK, when they are
 OWN = re.compile(r"^((Set up|Uninstall) )?Hands( [\d.]+)?$")  # titles of Hands' own windows, not the pop-up
 # The My apps page: each kind of thing, what it's called there, and what to use until you pick (first one found).
@@ -429,6 +432,7 @@ class Shared:
     def __init__(self):
         self.stop = threading.Event()
         self.halts = 0           # how many times everything has been stopped
+        self.unsure = 0.0        # when the speech model last wasn't sure what you said
         self.let_in = None       # the server's: lets the pop-up type while Claude is only waiting
         self.speaking = threading.Event()
         self.last_speech = 0.0
@@ -537,7 +541,7 @@ class Hands:
         words = [v for k, v in new.items() if self.items[k].kind == "Words"]
         if words:
             return head + ("It's a picture. These words were read from it, so a letter may be wrong. Click them by name, "
-                           "or anything else by x and y:\n") + "\n".join(words)
+                           "or anything else by x and y:\n") + "\n".join(words) + self.ahead(self.items.values())
         if not new:
             return head + "Nothing readable here. Use look."
         if self.drawn:
@@ -691,6 +695,8 @@ class Hands:
     def about_to(self, kind, name):
         """This is about to be pressed. Remember what's on screen now, to see what it changes."""
         self.gave = ""
+        if not self.job:
+            self.pc.due = None
         self.page = self.page if self.dirty else self.pages()
         self.learn()  # what the last one led to, now that this has been found
         self.before = None if self.dirty else self.sight(Window(self.hwnd))
@@ -699,7 +705,7 @@ class Hands:
             known = LESSONS.of(self.app).get(self.last)
             there = there | {plain(n) for n in known["shows"]} if known and not known["odd"] else None
         self.last = key
-        if there is not None and not self.drawn and kind in LEARN and ordinary(name) and key not in LEAVING \
+        if there is not None and (kind == "Words" and on_a_menu(name) if self.drawn else kind in LEARN) and ordinary(name) and key not in LEAVING \
                 and settings().get("learn", True):
             self.led = self.app, key, clean(name.split("\t")[0], 40), there
 
@@ -714,11 +720,15 @@ class Hands:
 
     def learn(self, settled=False):
         led, self.led = self.led, None
-        if not led or self.dirty or self.drawn or self.app != led[0]:
+        if not led or self.dirty or self.app != led[0] or self.drawn and not settled:
             return
         app, key, name, before = led
-        LESSONS.add(app, key, name, [i.name for i in self.items.values() if i.kind in LEARN | {"Edit"} and not i.password
-                                     and ordinary(i.name) and plain(i.name) not in before], settled)
+        kinds = {"Words"} if self.drawn else LEARN | {"Edit"}
+        found = [i for i in self.items.values() if i.kind in kinds]
+        if self.drawn and (len(found) > 25 or any(says_busy(i) for i in found)):
+            return  # a game's menu is worth knowing, but not what's in the game, or a loading screen
+        LESSONS.add(app, key, name, [i.name for i in found if not i.password and ordinary(i.name) and plain(i.name) not in before
+                                     and (not self.drawn or on_a_menu(i.name))], settled)
 
     def expected(self):
         """Has the last click already led to everything it did last time? Then there's no need to wait and see."""
@@ -741,13 +751,14 @@ class Hands:
         known = LESSONS.of(self.app) if settings().get("learn", True) else {}
         here, out = {plain(i.name) for i in self.items.values()}, []
 
-        def after(key, deep):
+        def after(key, way=()):  # the whole way there, as far as it's known
             names = [n for n in known[key]["shows"] if plain(n) not in here] if key in known and known[key]["odd"] < 2 else []
-            return ", ".join(clean(n, 40) + (f" ({more})" if deep and plain(n) != key and (
-                more := after(plain(n), False)) else "") for n in names[:10 if deep else 5])
-        for key in dict.fromkeys([plain(i.name) for i in items if i.kind in LEARN] + [
+            way = (*way, key)
+            return ", ".join(clean(n, 40) + (f" ({more})" if len(way) < 5 and plain(n) not in way and (
+                more := after(plain(n), way)) else "") for n in names[:(10, 5, 3, 3, 2)[len(way) - 1]])
+        for key in dict.fromkeys([plain(i.name) for i in items if i.kind in LEARN or self.drawn and i.kind == "Words"] + [
                 k for k in known if full and k not in here and SHORTCUT.match(k)]):
-            then = after(key, True)
+            then = after(key)
             if then:
                 out.append(f"{clean(known[key]['name'], 40)}: {then}")
         return "\nLast time, these led to:\n" + clip("\n".join(out[:15]), 900) if out else ""
@@ -1688,8 +1699,14 @@ def app_key(win):
     """Which app a window belongs to, for learning. Empty if it's one to leave alone."""
     exe = win.exe.lower()
     name = win.title.split(" - ")[-1].strip() if exe == "applicationframehost.exe" else exe  # Windows' own frame, for many
-    return "" if not name or exe in BROWSERS or exe in NO_TOUCH | NO_LOOK or PERSONAL.search(name) or GAME.match(win.cls) \
+    return "" if not name or exe in BROWSERS or exe in NO_TOUCH | NO_LOOK or PERSONAL.search(name) \
         else clean(name, 60).lower()
+
+
+def on_a_menu(name):
+    """Does this look like a choice on a game's menu, and not chat, a score or somebody's name?"""
+    return len(name.split()) <= 4 and name[:1].isupper() and not re.search(r"[<>:\[\]()|=_#*\d]|['’]s\b|\w[A-Z]\w*[a-z]\b", name) and (
+        name.split()[0].lower() not in ("the", "a", "you", "i"))
 
 
 def says_busy(it):
@@ -2018,6 +2035,7 @@ class PC:
         self.clicking = threading.Lock()  # held while a mouse button is down
         self.grumbled = set()          # windows whose problem is in the log already
         self.bars, self.bars_seen, self.stills, self.disk = {}, {}, {}, {}  # for telling when something has loaded
+        self.due = None  # what was opened but has no window yet: (is this window it?, the windows there were, when)
         self.flat, self.failed = {}, False  # windows with nothing to list: {window: (where and what, found, until when)}
         self.moved = 0.0               # when a window last came forward, because it takes a moment to be drawn
         self.before = {}   # the windows that were open when each of those jobs began waiting
@@ -2204,6 +2222,12 @@ class PC:
         job.on, job.caret, job.caret_hwnd = self.on, self.caret, self.caret_hwnd
         self.job, self.taken = None, set()
         self.on = self.caret = self.caret_hwnd = None
+
+    def put_by(self, state=None):
+        """What a task without an agent was in the middle of, to be put back after others have had the PC."""
+        if state is None:
+            return self.on, self.caret, self.caret_hwnd, self.due
+        self.on, self.caret, self.caret_hwnd, self.due = state
 
     def belongs(self, hwnd, to):
         """Is this the window itself, or a box it opened?"""
@@ -2516,6 +2540,8 @@ class PC:
     # ----- is it still loading? -----
     def busy(self, hwnd, items):
         """Signs, other than what it says, that a window isn't ready: which one, or ""."""
+        if self.due and not self.job and self.unopened(hwnd):
+            return UNOPENED
         if self.u.IsHungAppWindow(hwnd):
             return "it isn't responding"
         cls = self.info(hwnd).cls
@@ -2534,6 +2560,23 @@ class PC:
             if self.turning(hwnd, items):
                 return PAGE
         return "a progress bar is moving" if self.filling(hwnd) else ""
+
+    def unopened(self, hwnd):
+        """Is what was just opened still without a window? Then this is an old one, and says nothing about whether it
+        has loaded. When its window comes, go to it."""
+        its, had, since = self.due
+        new = next((h for h in self.all() if h not in had and self.workable(h) and its(h)), None)
+        if not new and hwnd in had and time.time() - since < 30:
+            return True
+        self.due = None
+        if not new or new == hwnd:
+            return False
+        try:
+            self.bring_here(new)
+            self.focus(new)
+        except Refused:
+            pass
+        return True  # what was read was still the old one
 
     def turning(self, hwnd, items):
         """Is the circle on a browser's tab going round? That's the only sign while a site hasn't answered yet."""
@@ -3404,6 +3447,7 @@ class PC:
             job.app = app
         else:
             new = self._await_window(before, 8, had)
+            self.due = None if new else (lambda h: self.fits(h, app), had, time.time())
         self.bring_here(new)
         self.claim(new)
         if new:
@@ -3479,6 +3523,9 @@ class PC:
         if mine and not new:  # it may have opened a tab without coming forward
             new = next((h for h in self.all() if browser_name(self.info(h).exe) == browser_name(mine)
                         and self.workable(h)), None)
+        its = browser_name(mine or self.browser() or "")
+        if its and not new and not self.job and not any(browser_name(self.info(h).exe) == its for h in had):
+            self.due = lambda h: browser_name(self.info(h).exe) == its, had, time.time()  # it's only just starting
         if self.job:
             new = self.own_window(new, before)
             self.claim(new)
@@ -3804,6 +3851,90 @@ def several(said, apps=()):
             before, listing = before + " " + clause, kind in ("open", "play")
             words_of_theirs = kind == "write" or kind == "send" and len(what.split()) > 2
     return found > 1 or starts > 1 and bool(TOGETHER.search(said))
+
+
+# Was that meant for Claude? The microphone also hears half sentences, other people and swearing. A real request that gets
+# skipped is worse than a stray one that gets sent, so only what surely isn't one is.
+DANGLING = re.compile(r"(\W*\b(a|an|the|my|your|their|our|and|or|but|so|to|of|from|with|into|because|if|some|um|uh|er|called|named|"
+                      r"saying)\b\W*)+$", re.I)  # nothing ends in one of these
+NOISE = set("a ah aha aww bloody bro bruh bye crap damn dude er eh fuck fucking fuckin fucks god gosh ha haha hahaha heck hell hello hey hi "
+            "hm hmm hmmm huh jesus christ lol man mate mhm mm mmm my oh omg ooh oops ouch ow phew shit shush so sorry the ugh uh um "
+            "umm well what whoa whoops wow yay yo you okay ok right".split())
+REPLY = re.compile(r"^(yes|yeah|yep|yup|no|nope|nah|sure|correct|both|neither|either|all|none|go ahead|go for it|do it|carry on|keep "
+                   r"going|continue|whatever|any|perfect|great|good|okay|ok)\b")
+QUESTION = re.compile(r"^(who|what|when|where|why|how|which|whose|is|are|was|were|am|do|does|did|can|could|would|will|should|has|have)"
+                      r"(['’](s|re|d|ll))?\b.*\w")
+CORRECTS = re.compile(r"^\W*(no|nope|nah|wait|actually|hang on|hold on|hold up|not|never ?mind|scrap|forget|instead|i (meant|said)|sorry|"
+                      r"undo|go back|change|cancel|stop|don['’]?t|do not|wrong|faster|slower|again)\b|\b(instead|rather than|not that|"
+                      r"the other (one|way)|wrong (one|way|app|song|video)|not working|broken|stuck|froze|frozen|crashed|(does|did|is|wo)n['’]?t "
+                      r"(work|open|load|play|start|do|respond)\w*)\b")
+VERBS = re.compile(rf"\b({DOING[3:-1]}|run|go|use|get|give|check|change|switch|watch|listen|look|read|call|join|leave|exit|quit|minimi[sz]e|"
+                   r"maximi[sz]e|fullscreen|zoom|drag|drop|select|choose|pick|delete|remove|download|upload|install|update|refresh|"
+                   r"restart|resume|stop|cancel|build|craft|draw|edit|rename|sort|swap|bring|fix|help|explain|describe|translate|"
+                   r"summari[sz]e|book|order|buy|log|sign|remind|schedule|record|share|print|enter|fill|continue|keep|lower|raise|"
+                   r"louder|quieter|want|need|let['’]?s|like|hit|drive|walk|jump|fly|shoot|(re)?spawn|equip|attack|kill|fight|mine|dig|place|eat|throw|follow|collect|"
+                   r"try|do|finish|wait|talk|connect|next|previous|full ?screen|bigger|smaller|higher|lower|brighter|darker|"
+                   r"not working|broken|stuck|froze|frozen|crashed|stopped|(does|did|is|wo)n['’]?t)\b")
+CHATTER = re.compile(r"^(and |but |so |well |yeah |no |because )*(i|he|she|they|we|it|you|there|that|this|my \w+|the \w+)\W?(was|were|is|are|am|"
+                     r"'s|’s|'m|’m|'re|’re|said|says|thought|had|went|came|told|got|just|never|always|looks?|sounds?|seems?)\b")
+
+
+def request(text, apps=()):
+    """Is this surely something to do, or a question?"""
+    said = re.sub(r"\s+", " ", text).strip().lower()
+    core = LEAD_OUT.sub("", LEAD_IN.sub("", said)).strip(" .,!")
+    return bool(core and (instant(text, apps or {}) or TOPICS.search(core) and QUESTION.match(core) or any(how.match(core) for _, how in ASKED) or known_apps(said, apps)))
+
+
+def known_apps(said, apps=()):
+    names = {a.lower() for a in apps if len(a) > 3} | KNOWN
+    return {n for n in names if n in said and re.search(rf"(?<![\w'’]){re.escape(n)}(?![\w'’])", said)}
+
+
+def senseless(text, apps=(), talking=False, unsure=False):
+    """Why this surely isn't a request, or "". `talking`: Claude has just finished something, so it may be an answer
+    to that. `unsure`: the speech model wasn't sure of the words."""
+    said = re.sub(r"\s+", " ", text).strip().lower().replace("…", "...")
+    words = re.findall(r"[^\W_]+(?:['’]\w+)?", said)
+    if not words:
+        return "there were no words in it"
+    rest = DANGLING.sub("", said).strip(" .,-")
+    if rest != said.strip(" .,-!?") and len(rest.split()) < 3 and not (rest and instant(rest, apps or {})):
+        return "it sounded cut off"
+    if len(words) < 5 and re.match(r"\W*(can|could|would|will) you\b", said) and not LEAD_IN.sub("", said).strip(" .,!?"):
+        return "it sounded cut off"
+    if talking and REPLY.match(said):
+        return ""
+    if set(words) <= NOISE:
+        return "it didn't sound like a request"
+    if request(text, apps):
+        return ""
+    if unsure:
+        return "it wasn't clear"
+    if VERBS.search(said) and not CHATTER.match(said) or said.endswith("?") or QUESTION.match(said) or CORRECTS.search(said) \
+            or POINTING.search(said) or REFERS.search(said) and not CHATTER.match(said):
+        return ""
+    if talking:
+        return ""
+    return "it didn't sound like a request" if len(words) < 4 or CHATTER.match(said) and not VERBS.search(said) else ""
+
+
+def separate(text, earlier, apps=()):
+    """Is this surely nothing to do with what Claude is on now, so that another agent can do it at the same time? If it
+    could be a correction, or needs the same app, Claude decides."""
+    said = re.sub(r"\s+", " ", text).strip().lower()
+    if not request(text, apps) or CORRECTS.search(said) or POINTING.search(said) or IN_ORDER.search(said) or not earlier:
+        return False
+    core = LEAD_IN.sub("", said)
+    if REFERS.search(" ".join(core.split()[:5])) or VAGUE.match(re.sub(r"^\w+ ", "", core)):
+        return False
+    kind = lambda t: next((k for k, how in ASKED if how.match(LEAD_IN.sub("", t))), "")  # noqa: E731
+    mine, before = known_apps(said, apps), " ".join(earlier).lower()
+    sound = lambda t, names: bool(names & PLAYERS or MEDIA_WORDS.search(t) or kind(t) == "play")  # noqa: E731
+    theirs = known_apps(before, apps)
+    if mine & theirs or not mine and kind(said) not in ("look", "play", "timer") and not TOPICS.search(core):
+        return False  # "write hello" is for the app that's open
+    return not (sound(said, mine) and sound(before, theirs))  # two songs at once is no use
 
 
 def my_apps_text():
@@ -4347,7 +4478,10 @@ class Ears:
         parts, _ = self.model.transcribe(
             audio, language="en", beam_size=5 if self.using and self.using[0] == "cuda" else 1, vad_filter=True,
             without_timestamps=True, condition_on_previous_text=False, **self.hint())
-        text = " ".join(p.text.strip() for p in parts if p.no_speech_prob < 0.6).strip()
+        parts = [p for p in parts if p.no_speech_prob < 0.6]
+        text = " ".join(p.text.strip() for p in parts).strip()
+        if any(getattr(p, "avg_logprob", 0) < -1 or getattr(p, "compression_ratio", 0) > 2.4 for p in parts):
+            self.s.unsure = time.time()  # the speech model's own limits for "that's probably wrong"
         return "" if self.GHOSTS.match(text) else text
 
     def hint(self):
@@ -4449,7 +4583,7 @@ def whole(text):
 
 def patience(text):
     """How long a pause means you've finished: shorter once it sounds like a whole sentence."""
-    return SEND_AFTER * (0.6 if whole(text) else 1)
+    return SEND_AFTER * (0.6 if whole(text) else DOZY if DANGLING.search(text) else 1)
 
 
 def points():
@@ -5048,7 +5182,17 @@ class Bar:
                         more = AGENTS if several(text, pc.apps or ()) else ""
                         if more:
                             log("more than one thing, so asked Claude for agents")
-                        sent = type_into_claude(pc, ASK + after + did + more + text + pointing, lambda: number == self.send_no,
+                        now, apps = time.time(), pc.apps or ()
+                        earlier = [t for at, t in self.asked if now - at < 900]
+
+                        def words(seen):
+                            busy = any(i.kind == "Button" and CLAUDE_BUSY.match(i.name) for i in seen)
+                            beside = ALONGSIDE if busy and not after and separate(text, earlier, apps) else ""
+                            if beside:
+                                log("Claude is busy with something else, so asked for another agent")
+                            return ASK + after + did + beside + more + text + pointing
+                        self.asked = (*self.asked[-3:], (now, text))
+                        sent = type_into_claude(pc, words, lambda: number == self.send_no,
                                                 lambda seen: self._joining(seen, number))
                         if sent and number == self.send_no:
                             self.halted = False
@@ -5401,6 +5545,7 @@ class Bar:
             elif kind == "stop":
                 self.stop()
         status = self.status_in.get()
+        self.busy_at = time.time() if status else self.busy_at
         if status and self.mode != "panel":
             self.tell(status, 9)
         opened = self.open_in.get()
@@ -5433,6 +5578,8 @@ class Bar:
             finished, self.send_now = True, False
         if self.pending and finished:
             text, self.pending = " ".join(self.pending), []
+            if self.skip(text):
+                return
             if self.ears.on:  # one request at a time, so it never picks up other people talking
                 self.toggle_mic()
                 self.ears.forget()
@@ -5478,6 +5625,36 @@ class Bar:
             if self.gaming():
                 self.chime("sent")
         return False
+
+    def working(self):
+        """Is Claude in the middle of something on the PC?"""
+        return time.time() - self.busy_at < 6 or any(c["data"].get("busy") and time.time() - c["seen"] < 20 for c in self.crowd.values())
+
+    def skip(self, text):
+        """Leave out what surely wasn't meant for Claude, like half a sentence, so it never cuts in on what's going.
+        Say it twice and it goes anyway. What you type always does."""
+        now, sound = time.time(), plain(text)
+        if not settings().get("skip", True) or self.skipped[0] == sound and now - self.skipped[1] < 40:
+            return False
+        talking = now - self.claude_at < 600 and not self.working()
+        why = senseless(text, (self.pc and self.pc.apps) or (), talking, now - self.s.unsure < 8)
+        if not why:
+            self.skips = 0
+            return False
+        self.skipped, self.skips = (sound, now), self.skips + 1
+        log(f"left out what it heard: {why}")
+        self.listening("")
+        if self.ears.on and not self.live and self.skips > 1:  # it's only picking up the room
+            self.toggle_mic()
+            self.send_now = False
+            self.ears.forget()
+        if self.gaming():
+            self.chime("no")
+        self.tell(f"Skipped “{clean(text, 40)}”, because {why}. " + (
+            "Still listening." if self.ears.on else "Say it again to send it anyway."), 6)
+        return True
+
+    skipped, skips, busy_at, asked = ("", 0.0), 0, 0.0, ()  # asked: your last few requests, to tell if a new one is separate
 
     def gaming(self):
         """Was the last thing said over a full-screen game?"""
@@ -5528,9 +5705,11 @@ class Bar:
         # One at a time, in order. It doesn't matter if Claude is busy: see _send_now().
         if text and now - self.live_sent > LIVE_GAP and (not self.sending or self.sending.done()):
             self.pending = [rest] if rest else []
-            self.live_sent = now
             if done:
                 self.send_now = False
+            if self.skip(text):
+                return
+            self.live_sent = now
             self.send(text)
 
     def _wake_claude(self):
@@ -5615,8 +5794,7 @@ def send_nows(seen):
 
 def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
     """Put the text in the Claude app's message box and press Enter. True if it went. `ready` gets what was
-    in the window before, and can still say no."""
-    text = re.sub(r"\s+", " ", text).strip()
+    in the window before, and can still say no. So does `text`, if it depends on that."""
     hwnd = claude_window(pc)
     if not hwnd:  # closed to the tray or minimised
         if pc.apps is None:
@@ -5668,6 +5846,7 @@ def _type_into(pc, hwnd, text, wanted, ready, lifted, nudged=False):
         if lifted:
             raise Refused("Couldn't find Claude's message box behind the game.")
         log("no message box found, typing anyway")
+    text = re.sub(r"\s+", " ", text(seen) if callable(text) else text).strip()
     for i in range(0, len(text), 60):
         if not wanted() or pc.u.GetForegroundWindow() != hwnd:
             break
@@ -5733,13 +5912,26 @@ class Line:
 
     def work(self):
         while True:
-            *_, f, fn, args = self.waiting.get()
-            if f.set_running_or_notify_cancel():
-                try:
-                    f.set_result(fn(*args))
-                except BaseException as e:
-                    f.set_exception(e)
-            del f, fn, args  # (or it would keep the last one until the next arrives)
+            self.one(self.waiting.get())
+
+    @staticmethod
+    def one(item):
+        *_, f, fn, args = item
+        if f.set_running_or_notify_cancel():
+            try:
+                f.set_result(fn(*args))
+            except BaseException as e:
+                f.set_exception(e)
+
+    def due(self, kind):
+        """The next thing in line, if it's of this kind. For this thread itself, in the middle of something that's only waiting."""
+        with self.waiting.mutex:
+            line = self.waiting.queue
+            item = min((i for i in line if kind in i[4]), default=None, key=lambda i: i[:2])
+            if item:
+                line.remove(item)
+                heapq.heapify(line)
+        return item
 
 
 class Call(concurrent.futures.Future):
@@ -5770,6 +5962,7 @@ class Server:
         self.joined = 0.0     # when the pop-up last sent a message that could cut in
         self.waiting = 0.0    # the same, if that message may still be in the Claude app's queue
         self.held_back = False  # one was, when they pressed Stop
+        self.lent = None  # the window of a task that's waiting while agents use the PC
         self.jobs, self.jobs_lock = {}, threading.Lock()  # name -> Hands, for doing several things at once
 
     def begin(self):
@@ -5888,7 +6081,10 @@ class Server:
         return ["What you were doing before their new message carried on. " + " ".join(lines)] if lines else []
 
     def let_in(self):
-        """Claude is only waiting for something, so let the pop-up type if it wants to."""
+        """Claude is only waiting for something, so let the pop-up type if it wants to, and the other agents get on."""
+        if self.lent:
+            return
+        self.lend()
         if not self.knock:
             return
         if self.knock.take(0):
@@ -5901,6 +6097,29 @@ class Server:
                 raise Refused("Another Claude chat is using the PC. Try again in a moment.")
             if was and self.in_hand() != was and pc.u.IsWindow(was):  # another chat had a go as well
                 (pc.raise_quietly if self.s.apart else pc.focus)(was)
+
+    def lend(self):
+        """A task without an agent has the PC until it's done. While it's only waiting, agents can have it."""
+        pc = self.hands.pc if self.hands else None
+        if not pc or pc.job or pc.menu_open() or self.s.stop.is_set():
+            return
+        item = self.pool.due(self._piece)
+        if not item:
+            return
+        was, state, end = self.in_hand(), pc.put_by(), time.time() + 0.4
+        self.lent = was or -1  # so they keep out of its window
+        self.turn.give()
+        try:
+            while item:
+                self.pool.one(item)
+                item = time.time() < end and not self.s.stop.is_set() and self.pool.due(self._piece)
+        finally:
+            self.lent = None
+            if not self.turn.take(90):
+                raise Refused("Another Claude chat is using the PC. Try again in a moment.")
+            pc.put_by(state)
+        if was and self.in_hand() != was and pc.u.IsWindow(was):
+            (pc.raise_quietly if self.s.apart else pc.focus)(was)
 
     def in_hand(self):
         """The window a plain `do` is working in. (A job always finds its own.)"""
@@ -6088,7 +6307,8 @@ class Server:
 
     def run_job(self, c, args):
         job, name = c.job, c.name
-        self.pool.submit(self._ready).result()
+        if self.hands is None:  # (or this would wait for a whole task that isn't an agent's)
+            self.pool.submit(self._ready).result()
         while True:
             hands = self.pick_job(job)
             if not hands:
@@ -6163,7 +6383,7 @@ class Server:
         try:
             self.look_around(now)
             pc.enter(hands.job, {w[0] for j in list(self.jobs.values()) if j is not hands and (
-                j.running.locked() or now - j.used < 90) for w in j.job.windows})
+                j.running.locked() or now - j.used < 90) for w in j.job.windows} | ({self.lent} if self.lent else set()))
             try:
                 return False, next(pieces)
             except StopIteration as e:
@@ -7100,6 +7320,8 @@ class App(Pane):
                     [("Fast", "fast"), ("Slow", "slow")], now.get("mouse", "fast"))
         self.choice(p, "Instant commands", "Quick things, like “open Spotify”.", "instant",
                     [("Off", False), ("On", True)], bool(now.get("instant", True)))
+        self.choice(p, "Skip what makes no sense", "Half sentences, and talk that isn't for Claude.", "skip",
+                    [("Off", False), ("On", True)], bool(now.get("skip", True)))
         self.choice(p, "Speech", "Better: 1.6 GB download, NVIDIA only.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
         self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
@@ -7353,6 +7575,7 @@ class App(Pane):
                 for key, value in (("talk", talking()), ("live", bool(now.get("live"))), ("cursors", now.get("cursors", True)),
                                    ("pointing", bool(now.get("pointing", True))),
                                    ("instant", bool(now.get("instant", True))), ("learn", bool(now.get("learn", True))),
+                                   ("skip", bool(now.get("skip", True))),
                                    ("screen", saved_screen())):
                     self.paint[key](value)
             if self.again.get():  # opened a second time
