@@ -1008,7 +1008,7 @@ a_.type=slowly; say_=['Open Spotify.','Play some jazz.','Open Notepad.','Write a
 while time.time()-t<14 and len(a_.got)<4:
     if say_ and time.time()-t>.4*(4-len(say_)): b.pending.append(say_.pop(0))
     b.s.last_speech=time.time(); b.send_live(); time.sleep(.02)
-assert ' '.join(a_.got)=='Open Spotify. Play some jazz. Open Notepad. Write a list.' and most[0]==1 and b.ears.on and len(a_.got)>1,a_.got; h.LIVE_GAP=1.5
+assert ' '.join(a_.got)=='Open Spotify. Play some jazz. '+h.ALONGSIDE+'Open Notepad. Write a list.' and most[0]==1 and b.ears.on and len(a_.got)>1,a_.got; h.LIVE_GAP=1.5
 # Stop, at every stage of sending: nothing more is sent or pressed, and nothing is posted after "stop"
 for when in ('turn','type','ready','enter','press'):
     a_=App_(); b=sender(a_); seen_.clear(); b.turn.take(1) if when=='turn' else None; hit=[0]
