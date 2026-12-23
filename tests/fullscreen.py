@@ -3,7 +3,7 @@ Claude app behind. The "game" is a borderless window on top of everything that n
 import ctypes, functools, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 print = functools.partial(print, flush=True); sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); sys.path.insert(0, sys.argv[1]); import hands as h
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); sys.path.insert(0, 'src'); import hands as h
 bad = 0
 def ok(name, good, extra=''):
     global bad; bad += not good; print('PASS' if good else 'FAIL', name, str(extra)[:500])
@@ -21,22 +21,12 @@ class Mic:   # no sound card here
     def __getattr__(s, n): return lambda *a, **k: None
 real = h.Ears; h.Ears = lambda s: Mic(); rang, b = [], None
 pc = h.PC(h.Shared()); u = pc.u  # before the pop-up's own, or both would set up Windows' reader at once
-real_focus, real_mouse = h.PC.focus, h.PC.mouse
-def spy(name, real):
-    def f(s, *a):
-        r = real(s, *a); print('log:', name, a[:3], 'front now', (lambda w: (w.exe, w.title[:30]))(s.info(s.u.GetForegroundWindow() or 0))); return r
-    return f
-h.PC.focus, h.PC.mouse = spy('focus', real_focus), spy('mouse', real_mouse)
 b = h.Bar(); b.alone = -999; b.chime = rang.append
-if sys.argv[2] == 'cold': b._wake_claude = lambda: None
 front = lambda: pc.u.GetForegroundWindow()
 def press(k): pc.key(['ctrl', 'alt'], k)
 def play():
     try:
-        time.sleep(9)
-        print('log: woken', b.woken)
-        if sys.argv[2] == 'nogame': time.sleep(1); print('log: plain', h.type_into_claude(pc, 'hello there'), repr(sent.read_text()))
-        ok('an ordinary desktop is no game', b.playing() is None)
+        time.sleep(4); [time.sleep(.5) for _ in range(20) if not b.woken]; ok('the Claude app has been read while it could be seen', bool(b.woken) or not h.claude_window(pc), b.woken); ok('an ordinary desktop is no game', b.playing() is None)
         subprocess.Popen([str(exe)]); end = time.time() + 15; g = None
         while time.time() < end and not g: time.sleep(.3); g = u.FindWindowW(None, 'Big game')
         time.sleep(1); pc.focus(g); time.sleep(1.5); ok('it knows a full-screen game is in front', b.playing() == g, (b.playing(), g)); lost.unlink(missing_ok=True)
@@ -46,18 +36,6 @@ def play():
         press('h'); time.sleep(.8); ok('Ctrl+Alt+H is heard through Windows itself', b.ears.on, rang); ok('with a sound', rang == ['listening'], rang)
         ok('the game keeps the keyboard', front() == g and not lost.exists(), front()); ok('the strip is showing', b.mode == 'strip', b.mode)
         subprocess.run([sys.executable, 'snap.py', 'results/fullscreen.png']) if Path('snap.py').exists() else None
-        import types
-        old_scan = h.PC.scan
-        def kids(w):
-            out = []
-            @pc.enum
-            def each(c, _): out.append((c, pc.info(c).cls[-28:], bool(u.IsWindowVisible(c)), pc.rect(c))); return True
-            u.EnumChildWindows(w, each, 0); return out
-        def scan(s, w):
-            r = old_scan(s, w)
-            if s.info(w).exe == 'claude.exe': print('log: scan', round(time.time() % 1000, 1), len(r), [i.kind for i in r][:9], kids(w), dict(s.warmed))
-            return r
-        h.PC.scan = scan
         rang.clear(); press('x'); time.sleep(.8); ok('Ctrl+Alt+X stops it', not b.ears.on and b.halted, b.ears.on)
         b.s.last_speech = time.time() + 60; press('h'); time.sleep(.6); b.pending.append('which planet is the biggest one'); press('h'); end = time.time() + 12
         if fake.exists():
@@ -69,4 +47,4 @@ def play():
     except Exception as e: ok('no errors', False, repr(e))
     b.root.after(0, b.root.destroy)
 threading.Thread(target=play, daemon=True).start(); b.root.after(90000, b.root.destroy); b.root.mainloop()
-print('LOG'); print(*['log: '+l for l in h.LOG.read_text(encoding='utf-8').splitlines()][-25:], sep='\n'); print(*[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Ctrl+Alt+H' in l or 'shortcuts' in l][-4:], sep='\n'); print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)
+print(*[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Ctrl+Alt+H' in l or 'shortcuts' in l][-4:], sep='\n'); print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)
