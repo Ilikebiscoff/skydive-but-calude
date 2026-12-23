@@ -1983,7 +1983,7 @@ class PC:
             ("GetWindowLongW", w.LONG, [w.HWND, ctypes.c_int]),
             ("PostMessageW", w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
             ("GetAncestor", w.HWND, [w.HWND, w.UINT]), ("IsWindow", w.BOOL, [w.HWND]),
-            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]),
+            ("RealChildWindowFromPoint", w.HWND, [w.HWND, w.POINT]), ("WindowFromPoint", w.HWND, [w.POINT]),
             ("ScreenToClient", w.BOOL, [w.HWND, ctypes.POINTER(w.POINT)]),
             ("MapVirtualKeyW", w.UINT, [w.UINT, w.UINT]),
             ("SetWindowPos", w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -2112,6 +2112,11 @@ class PC:
         """Processes whose windows are ours: this one and the voice bar."""
         bar = self.bar()
         return {self.me, self.pid(bar)} if bar else {self.me}
+
+    def covered(self, hwnd, x, y):
+        """Would a click here land in some other window than this one?"""
+        under = self.u.GetAncestor(self.u.WindowFromPoint(self.w.POINT(int(x), int(y))) or 0, 2)
+        return bool(under) and under != hwnd and self.pid(under) != self.pid(hwnd) and self.pid(under) not in self.ours()
 
     def dodge(self, x, y):
         """Move the voice bar to the other end of its screen if it covers this point."""
@@ -5599,7 +5604,11 @@ def type_into_claude(pc, text, wanted=lambda: True, ready=lambda seen: True):
         seen = pc.scan(hwnd)
     if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
-        pc.mouse(*box.centre, "left", False, False, None)
+        if pc.covered(hwnd, *box.centre):  # by a game that stays on top of everything: a click would land in the game
+            box.el.SetFocus()
+            log("Claude is behind a game, so typing there without a click")
+        else:
+            pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:
         log("no message box found, typing anyway")

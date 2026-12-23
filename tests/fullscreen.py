@@ -3,7 +3,7 @@ Claude app behind. The "game" is a borderless window on top of everything that n
 import ctypes, functools, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 print = functools.partial(print, flush=True); sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); sys.path.insert(0, 'src'); import hands as h
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); sys.path.insert(0, sys.argv[1]); import hands as h
 bad = 0
 def ok(name, good, extra=''):
     global bad; bad += not good; print('PASS' if good else 'FAIL', name, str(extra)[:500])
@@ -24,7 +24,7 @@ pc = h.PC(h.Shared()); u = pc.u  # before the pop-up's own, or both would set up
 real_focus, real_mouse = h.PC.focus, h.PC.mouse
 def spy(name, real):
     def f(s, *a):
-        r = real(s, *a); print('log:', name, a[:3], 'front now', s.info(s.u.GetForegroundWindow() or 0)[1:3]); return r
+        r = real(s, *a); print('log:', name, a[:3], 'front now', (lambda w: (w.exe, w.title[:30]))(s.info(s.u.GetForegroundWindow() or 0))); return r
     return f
 h.PC.focus, h.PC.mouse = spy('focus', real_focus), spy('mouse', real_mouse)
 b = h.Bar(); b.alone = -999; b.chime = rang.append
