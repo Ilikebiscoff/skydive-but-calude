@@ -9,6 +9,14 @@ R=Path('results').resolve(); SENT=Path('sent.txt').resolve(); SENT.write_text(''
 import zipfile; srv=json.loads(zipfile.ZipFile(h.EXTENSION).read('manifest.json'))['server']['mcp_config']; print(srv)
 def ok(name, good, extra=''):
     global bad; bad+=not good; print(('PASS ' if good else 'FAIL ')+name, str(extra)[:900], flush=True)
+STILL=[]
+def beat():   # if a check is late, was it Hands, or did the whole test machine stand still?
+    t=time.time()
+    while True:
+        time.sleep(.05); n=time.time()
+        if n-t>.7: STILL.append((round(t),round(n-t,1)))
+        t=n
+__import__('threading').Thread(target=beat,daemon=True).start()
 async def main():
     pc=h.PC(h.Shared()); u=pc.u; bar=lambda:u.FindWindowW('TkTopLevel',h.BAR_TITLE)
     async def wait(f,s=10):
@@ -67,6 +75,8 @@ async def main():
             g=await wait(lambda: f'now {h.ASK}and another thing' in NOTES.read_text(),9); d=time.time()-t; ok('send now: straight away, in the middle of a tool call',g and d<4.5 and 'and another thing\n' in SENT.read_text() and f.read_text()=='',f'{d:.1f}s {NOTES.read_text()!r}')
             print('  the dropped call:',(await drop(rid,job))[:100]); await asyncio.sleep(.3); ok('send now: your window keeps the focus',pc.info(u.GetForegroundWindow()).exe=='notepad.exe',pc.info(u.GetForegroundWindow()))
             tx,_,_=await call('read_screen'); ok('send now: the first thing carries on, and Claude is told',f.read_text()=='kept going' and 'carried on' in tx and 'has ended: Done:' in tx,(f.read_text(),tx[:300]))
+            bar_type('do some more slowly'); await wait(lambda:'some more slowly\n' in SENT.read_text(),12); await asyncio.sleep(.7); bar_type('set a timer for 5 minutes'); g=await wait(lambda:'for 5 minutes\n' in SENT.read_text(),12)
+            ok('something separate, while Claude is busy, asks for another agent',h.ASK+h.ALONGSIDE+'set a timer for 5 minutes\n' in SENT.read_text() and SENT.read_text().count(h.ALONGSIDE)==1,SENT.read_text()[-300:]); await asyncio.sleep(1)
             ok('send now: only ever that button','wrong' not in NOTES.read_text() and 'Send now: pressed 1 of 1' in h.LOG.read_text(encoding='utf-8'),[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Send now' in l][-3:])
             await asyncio.sleep(h.CUT_IN); rid=s._request_id; job=asyncio.create_task(do({'op':'wait','seconds':2,'exact':True},{'op':'type','text':'NO'},{'op':'key','keys':'ctrl+s'})); await asyncio.sleep(.6); await drop(rid,job); await asyncio.sleep(2.5); ok('send now: without a new message, dropping a call still stops it','NO' not in f.read_text(),f.read_text())
             tx,d,_=await do({'op':'open','name':'calculator'},{'op':'click','name':'7'},{'op':'click','name':'Add'},{'op':'click','name':'8'},{'op':'click','name':'Equals'}); tx2,_,_=await call('read_screen'); ok('calculator','15' in tx2,f'{d:.2f}s '+tx[:200])
@@ -134,7 +144,7 @@ async def main():
             fm=Path('tests/fake_minecraft').resolve(); st=fm/'state.txt'; st.write_text(''); bp=Path(sys.base_prefix); cp=__import__('shutil').copy; cp(bp/'python.exe',bp/'MinecraftLauncher.exe'); cp(bp/'pythonw.exe',bp/'javaw.exe')
             lnk=("$l=(New-Object -ComObject WScript.Shell).CreateShortcut(\"$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Minecraft Launcher.lnk\");$l.TargetPath='"+str(bp/'MinecraftLauncher.exe')+"';$l.Arguments='\"'+'"+str(fm/'minecraft.py')+"'+'\"';$l.WindowStyle=7;$l.Save()")
             Path('lnk.ps1').write_text(lnk); print(subprocess.run(['powershell','-NoProfile','-ExecutionPolicy','Bypass','-File','lnk.ps1'],capture_output=True,text=True)); await asyncio.sleep(8)
-            tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('9','8')},{'job':'game','actions':[{'op':'open','name':'minecraft'}]}]}); ok("launcher: a slow app doesn't hold up the others",d<9 and 'still going' in tx and 'clicked Equals' in tx,f'{d:.1f}s {tx[:300]} {tx[-250:]}')
+            tx,d,_=await call('do_together',{'jobs':[{'job':'sums','actions':sums('9','8')},{'job':'game','actions':[{'op':'open','name':'minecraft'}]}]}); ok("launcher: a slow app doesn't hold up the others",d<9 and 'still going' in tx and 'clicked Equals' in tx,f'{d:.1f}s {tx[:300]} {tx[-250:]}'); print('  the machine stood still at:',[x for x in STILL if x[0]>time.time()-d-2],'of',len(STILL))
             def drawn(im): i=__import__('PIL.Image').Image.open(__import__('io').BytesIO(base64.b64decode(im[0].data))).convert('RGB'); return abs(i.getpixel((60,i.height-60))[0]-58)<12
             await call('look',{'job':'sums'}); tx,d,im=await call('look',{'job':'game'}); ok('launcher: opened in the end, and the picture is of it','opened Minecraft Launcher' in tx and im and drawn(im),f'{d:.1f}s {tx[:200]}')
             tx,d,_=await call('do_together',{'jobs':[{'job':'game','actions':[{'op':'click','x':428,'y':180,'label':'PLAY'},{'op':'wait','name':'Minecraft 1.21.4','seconds':40},{'op':'wait','name':'Singleplayer','seconds':20}]},{'job':'sums','actions':[{'op':'click','names':['6','Add','7','Equals']}]}]}); tx,d,im=await call('read_screen',{'job':'game'}); ok('launcher: the job moves to the game','javaw.exe' in tx and 'picture' in tx and 'found Minecraft 1.21.4' in tx,tx[:400])

@@ -52,6 +52,16 @@ class Fake:
     def settle(s,*a): pass
     def settling(s,*a): s.settle(); return iter(())
     def menu_open(s): return False
+    def all(s): return []
+    sign,quiet_for,blank,disk,child='',0,False,False,False   # what it looks like while something loads
+    def busy(s,x,items): return s.sign
+    def still_for(s,x): return s.quiet_for
+    def empty(s,x,items): return s.blank
+    def reading(s,x): return s.disk
+    def starting(s,x,since): return s.child
+    held=None
+    def keep(s,start=False): pass
+    def come_back(s): pass
     def ask(s,q): s.asked.append(q); return s.ans
     def belongs(s,x,to): return x==to
     def question(s,mine=False): return None
@@ -133,7 +143,7 @@ class Now:
     def submit(s,f,*a): F=h.concurrent.futures.Future(); F.set_result(None); return F
 def bar():
     b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.ears=Mic(); b.pool=Now(); b.pc=b.sending=None; b.pending=[]; b.live=True; b.send_now=False
-    b.settled=True; b.live_sent=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''
+    b.settled=True; b.live_sent=0.0; b.sent=[]; b.send=b.sent.append; b.told=[]; b.tell=lambda t,n=0: b.told.append(t); b.say=b.told.append; b.speech=''; b.listening=lambda t: None; b.crowd={}
     class M: config=lambda s,**k: None
     b.mic=M(); b.s.speaking.set(); b.s.last_speech=time.time(); return b
 def turn(b,n=3):
@@ -143,10 +153,11 @@ b.pending=['Play some jazz.']; turn(b); assert len(b.sent)==1                   
 b.live_sent-=2; b.sending=h.concurrent.futures.Future(); turn(b); assert len(b.sent)==1                                        # and never two at once
 b.pending.append('And turn it down.'); b.sending.set_result(None); turn(b); assert b.sent[1:]==['Play some jazz. And turn it down.']   # then straight away, whether or not Claude is busy
 b.live_sent-=2; b.pending=['Send an email to']; turn(b); assert len(b.sent)==2                                                 # half a sentence waits
-b.s.speaking.clear(); b.s.last_speech-=2; turn(b); assert len(b.sent)==3 and b.ears.on                                         # until you go quiet
+b.s.speaking.clear(); b.s.last_speech-=2; turn(b); assert len(b.sent)==2; b.s.last_speech-=1; turn(b); assert len(b.sent)==3 and b.ears.on                                         # until you go quiet
 b.live_sent-=20; b.s.last_speech-=20; turn(b); assert not b.ears.on and 'Stopped listening.' in b.told and not b.send_now      # quiet for long: mic off
 b=bar(); b.s.speaking.clear(); b.s.last_speech=0; turn(b); assert b.ears.on                                                    # but not before you've begun
-b=bar(); b.s.speaking.clear(); b.pending=['Open the']; b.ears.on=False; b.send_now=True; turn(b); assert b.sent==['Open the'] and not b.send_now  # finished by hand
+b=bar(); b.s.speaking.clear(); b.pending=['Open the']; b.ears.on=False; b.send_now=True; turn(b); assert not b.sent and not b.pending and not b.send_now and 'cut off' in b.told[-1]  # finished by hand, but there's nothing to do
+b.pending=['Open the']; b.send_now=True; turn(b); assert b.sent==['Open the']  # unless you say it again
 b=bar(); b.pending=['search for cheap flights and then open the first one and then']; turn(b); assert b.sent==['search for cheap flights and then open the first one'] and not b.pending and b.ears.on   # a joining word sends what's before it
 b=bar(); b.pending=['search for cheap flights and then open the']; turn(b); assert b.sent==['search for cheap flights'] and b.pending==['open the'],(b.sent,b.pending)
 # instant commands: only what's completely clear
@@ -685,6 +696,71 @@ for job in (None,h.Job('a')):
     H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_3=('Starting','x'),_15=('Worlds','x')); t,out=timed(H,P,{'op':'wait','name':'Worlds','seconds':5}); assert 'found Worlds' in out,(t,out)
     H,p=app_(start=('Play','x')); as_job(H,p,job); do(H,P); t,out=timed(H,{'op':'wait','name':'Worlds','seconds':1.5}); assert t>=1.4 and 'appeared' in out,(t,out)   # it looked, and wants to wait
 h.DEAD_CLICK=keep_
+# knowing when something has loaded, without Claude having to ask
+def later(s_,f): t_=threading.Timer(s_,f); t_.daemon=True; t_.start()
+T_=lambda n: I('Text',n,rect=(0,90,300,110))
+H,p=app_(start=('Play','x')); after(H,p,_0=('A','B','C')); t,out=timed(H,P); assert t<.5 and '] Button A' in out,t                       # nothing's loading: as quick as ever
+for job in (None,h.Job('a')):   # still loading when the steps are done: Claude gets the finished screen
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_0=(T_('Loading...'),'x'),_8=('Worlds','Back','New')); t,out=timed(H,P); assert .7<t<1.6 and '] Button Worlds' in out and 'Loading' not in out,(t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); p.click=lambda *a: (p.show('Top','x'),setattr(p,'sign','the page is still loading'),later(.8,lambda: (p.show('Top','Rest'),setattr(p,'sign','')))); t,out=timed(H,P); assert .7<t<1.6 and '] Button Rest' in out,(t,out)
+    assert 'the page is still loading, before that' in h.LOG.read_text()
+    H,p=app_(start=('Play','x')); as_job(H,p,job); p.click=lambda *a: setattr(p,'sign','the page is still loading'); later(.5,H.s.stop.set); t,out=timed(H,P); assert t<1 and 'Stopped by the user' in out,(t,out)   # Stop works while it holds on
+H,p=app_(start=('Play','x')); after(H,p,_0=('Got 5%','x'),_5=('Got 30%','x'),_10=('Got 60%','x'),_14=('Done','x')); do(H,P,W_(.2)); t,out=timed(H,W_(.4)); assert '] Button Done' in out or 'Done' in out,(t,out)   # a percentage going up
+D_=lambda n: I('Document',n,rect=(0,30,300,300))   # the browser says it's done just before the new page is on the list
+H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign','')),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)
+H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign',''))); t,out=timed(H,P); assert 1.5<t<2.4,t   # the same page again
+H,p=app_('firefox.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: (setattr(p,'sign',''),p.show('Play'))),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)   # no page at all for a moment
+# what was opened has no window yet: the old one is no sign that it has loaded
+class Late_:
+    def __init__(s): s.wins,s.went,s.due=[1,2],[],(lambda x: x!=4,{1,2},time.time())
+    def all(s): return s.wins
+    def workable(s,x): return True
+    def bring_here(s,x): pass
+    def focus(s,x): s.went.append(x)
+L_=Late_(); aw_=lambda x: h.PC.unopened(L_,x); assert aw_(1) and aw_(2) and L_.due; L_.wins=[1,2,4]; assert aw_(1) and not L_.went      # somebody else's window
+L_.wins=[1,2,4,5]; assert aw_(1) and L_.went==[5] and not L_.due                                                                     # here it is: go to it, and read that
+L_=Late_(); L_.wins=[1,2,5]; assert not aw_(5) and not L_.due and not L_.went; L_=Late_(); assert not aw_(7) and not L_.due              # it's in front already, or you went elsewhere
+L_=Late_(); L_.due=(*L_.due[:2],time.time()-31); assert not aw_(1) and not L_.due                                                     # it's never coming
+H,p=app_('calc.exe','x',start=('Seven','Eight','Nine')); p.sign=h.UNOPENED; later(.8,lambda: (setattr(p,'sign',''),p.show('Example','More','Rest'))); t,out=timed(H,{'op':'url','url':'https://example.com'}); assert .7<t<2 and 'Button Rest' in out,(t,out)
+# what mustn't count: a link or a tab, a sentence, a heading that never moves, what was there already, a percentage that's only different, and one going down
+B_=h.says_busy
+for k_,n_ in (('Link','Loading docks near me'),('Tab','Loading'),('Text','How to stop Windows from updating by itself at night'),('Text','The starting line-up'),('Text','Savings'),('Document','Loading'),('Text','Now installing is easy, please read on for the whole story of how')): assert not B_(I(k_,n_)),n_
+for k_,n_ in (('Text','Loading...'),('Text','Loading terrain'),('Button','Saving…'),('Words','Preparing spawn area: 45%'),('Text','Please wait'),('Text','Minecraft is starting...'),('Text','Just a moment...')): assert B_(I(k_,n_)),n_
+H,p=app_(start=('Play','x')); p.quiet_for=3; after(H,p,_0=(T_('Building regulations'),'x')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play',T_('Updating...'))); H.describe(True); after(H,p,_0=('A',T_('Updating...'))); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','Zoom 100%')); H.describe(True); after(H,p,_0=('A','Battery 80%')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','Battery 81%')); H.describe(True); after(H,p,_0=('A','Battery 80%')); t,out=timed(H,P); assert t<.5,t
+H,p=app_(start=('Play','x')); t,out=timed(H,P,W_(1,exact=True)); assert 1<=t<1.4,t
+# a sign that's always there holds things up twice, and then it's no sign of anything
+keep_,h.HOLD_ON=h.HOLD_ON,.4; H,p=app_(start=('Play','x')); p.sign='a progress bar is moving'
+ts=[]
+for _ in range(3): ts.append(timed(H,P)[0])
+assert ts[0]>.4 and ts[1]>.4 and ts[2]<.3,ts; assert 'still loading after' in h.LOG.read_text(); h.HOLD_ON=keep_
+# an app that has just opened: wait for it to show something, and next time for what it showed before
+def opens(H,p,*names,wait=.5,blank=True):
+    p.blank=blank; p.show(*([] if blank else ['Splash','Welcome'])); p.all=lambda: [9]
+    def launch(n): p.all=lambda: [9,10]; p.win=h.Window(10,'paint.exe','Paint',''); later(wait,lambda: (p.show(*names),setattr(p,'blank',False))); yield True; return n
+    p.launching=launch
+O_={'op':'open','name':'paint'}
+h.LEARNED.unlink(missing_ok=True); H,p=app_(); opens(H,p,'Brush','Eraser','Colours'); t,out=timed(H,O_); assert .4<t<1.2 and 'Eraser' in out,(t,out)
+assert 'Eraser' in h.LEARNED.read_text() and h.OPENED in h.LEARNED.read_text(); H,p=app_(start=('Brush','x')); assert 'pening' not in H.describe(True)
+H,p=app_(); opens(H,p,'Brush','Eraser','Colours',blank=False); t,out=timed(H,O_); assert .4<t<1.2 and 'Eraser' in out,(t,out)   # it isn't blank, but it isn't what it showed last time either
+H,p=app_(); opens(H,p,'Brush','Eraser','Colours',wait=0); p.settle=lambda: 1/0; t,out=timed(H,O_); assert 'Eraser' in out,out      # already there: no waiting to see
+H,p=app_('chrome.exe'); opens(H,p,'Brush','Eraser'); p.win=h.Window(9,'chrome.exe','x',''); was=h.LEARNED.read_text(); do(H,{'op':'url','url':'https://a.com'}); assert h.LEARNED.read_text()==was
+h.LEARNED.unlink(missing_ok=True)
+# a name that isn't coming: once everything else has loaded, Claude is told, instead of waiting it out
+keep_,h.ALL_THERE=h.ALL_THERE,(.6,.9); N_=lambda n,s_=6: {'op':'wait','name':n,'seconds':s_}
+for job in (None,h.Job('a')):
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New')); t,out=timed(H,P,N_('Zebra')); assert .7<t<2 and 'finished loading' in out and '] Button Worlds' in out,(t,out)
+    t,out=timed(H,N_('Zebra',1.5)); assert t>=1.4 and 'appeared' in out,(t,out)                                                             # it wants to wait anyway
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New'),_6=('Worlds','Zebra','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
+    for k_,v_ in (('sign','a progress bar is moving'),('sign',h.UNOPENED),('child',True)):                                                                    # still loading, or a launcher is starting its game
+        H,p=app_(start=('Play','x')); as_job(H,p,job); setattr(p,k_,v_); after(H,p,_2=('Worlds','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out and t>1.8,(k_,t,out)
+    H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Launching...','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
+h.ALL_THERE=keep_
+# a game whose words can't be read: it was busy with the disk, and now it isn't
+H,p=app_(start=()); p.win=h.Window(9,'game.exe','Game','GLFW30'); p.shot=lambda: (Image.new('RGB',(2560,1440)),-100,0); H.describe(True); p.disk=True; later(.6,lambda: setattr(p,'disk',False)); t,out=timed(H,W_(8)); assert 2<t<3.5,(t,out)
+H,p=app_(start=()); p.win=h.Window(9,'game.exe','Game','GLFW30'); H.describe(True); t,out=timed(H,W_(2)); assert t>=2,t                    # nothing to go by: the whole pause
 print('waits ok')
 # a job's question doesn't hold up the others, but nothing is clicked until it's answered, and Stop takes it back
 def asks(d,secs,ans):
@@ -765,7 +841,36 @@ b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.entry=type('E',(),{'delete':lambda *a:
 b.trail=[]; b.send("What's this?"); assert b.sending==[]; h.save_settings(pointing=True); b.send("What's this?"); assert b.sending==[(7,7)]; b.send('Open Notepad.'); assert b.sending==[]
 assert 'Button Play' in sv.call('pointed_at',{})[0]; said=[]; b.tell=said.append; b.switch_pointing(); assert not h.points() and 'off' in said[0]; b.switch_pointing(); assert h.points() and 'is on' in said[1]
 # what Claude gets: the hint only when it's surely more than one thing, and never anything from the screen
-sent=[]; real=h.type_into_claude; h.type_into_claude=lambda pc,text,*a: sent.append(text); b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.turn=L(); b.send_no=1; b._notice=lambda s: bool(s); b._my_turn=lambda n: True; b.order=lambda *a: True
+# sending from a full-screen game: Claude is put on top while it's typed into, and never typed into blind
+class Under:
+    """A Claude app behind a game. `wakes`: does it list its message box after being minimised and put back?"""
+    def __init__(s,wakes,listed=False,behind=True): s.wakes,s.listed,s.behind,s.did,s.warmed,s.over_it=wakes,listed,behind,[],{},'game.exe'; s.u=s
+    def GetForegroundWindow(s): return 7
+    def IsWindow(s,w): return w==7
+    def IsIconic(s,w): return False
+    def ShowWindow(s,w,how): s.did.append(('show',how)); s.listed=s.listed or (how==9 and s.wakes)
+    def focus(s,w): pass
+    def rect(s,w): return (0,0,800,600)
+    def covered(s,w,x,y): return s.behind
+    def lift(s,w,on): s.did.append(('lift',on)); s.behind=not on; return True
+    def scan(s,w): return ['box'] if s.listed else []
+    def answers(s,*a): return False
+    def dodge(s,*a): pass
+    def mouse(s,*a): s.did.append('click')
+    def type(s,t): s.did.append(t)
+    def key(s,m,k): s.did.append(k)
+real=h.claude_window,h.lowest_box; h.claude_window=lambda pc: 7; h.lowest_box=lambda seen,tall: types.SimpleNamespace(centre=(5,5)) if seen else None
+p=Under(False,listed=True); assert h.type_into_claude(p,'hi') and p.did==[('lift',True),'click','hi','enter',('lift',False)],p.did
+p=Under(True); assert h.type_into_claude(p,'hi') and p.did==[('lift',True),('show',6),('show',9),'click','hi','enter',('lift',False)],p.did
+p=Under(False)
+try: h.type_into_claude(p,'hi'); assert 0
+except h.Refused: assert p.did==[('lift',True),('show',6),('show',9),('lift',False)],p.did
+p=Under(False,listed=True,behind=False); assert h.type_into_claude(p,'hi') and p.did==['click','hi','enter'],p.did
+b=h.Bar.__new__(h.Bar); b.pc=Under(False); b._wake_claude(); assert not b.woken and not b.wakes   # behind the game: leave it
+b.pc=Under(False,behind=False); [b._wake_claude() for _ in range(9)]; assert b.wakes==5 and b.wake_at>time.time()+50   # nothing to find: slow down
+b.wake_at=0; b.pc.listed=True; b._wake_claude(); assert b.woken=={7} and not b.wakes
+h.claude_window,h.lowest_box=real
+sent=[]; real=h.type_into_claude; h.type_into_claude=lambda pc,text,*a: sent.append(text([])); b=h.Bar.__new__(h.Bar); b.s=h.Shared(); b.turn=L(); b.send_no=1; b._notice=lambda s: bool(s); b._my_turn=lambda n: True; b.order=lambda *a: True
 b.pc=type('P',(),{'apps':None,'w':type('W',(),{'POINT':lambda *a: type('S',(),{'x':0,'y':0})()}),'c':type('C',(),{'byref':lambda *a:0}),'u':type('U',(),{'GetForegroundWindow':lambda *a:0,'GetCursorPos':lambda *a:0,'IsWindow':lambda *a:0})(),'mouse':lambda *a:0,'pid':lambda *a:0,'ours':lambda *a:()})()
 b._send('open spotify and play jazz',None,1); b._send('open spotify and load up minecraft',None,1,'(Already done: mute.) ',[(1,1)]); h.type_into_claude=real
 assert sent==[h.ASK+'open spotify and play jazz',h.ASK+'(Already done: mute.) '+h.AGENTS+'open spotify and load up minecraft (pointing)'] and 'do_together' in h.AGENTS,sent
@@ -789,6 +894,17 @@ b.entry=type('E',(),{'delete':lambda *a: None})(); b.mic=type('M',(),{'config':l
 for mode,open_,can in (('off',False,False),('off',True,False),('app',False,False),('app',True,True),('always',False,True),('nonsense',False,True)):
     h.save_settings(talk=mode,live=False,cursors=True); up_[0]=open_; b.mode=''; b.catch_up(); b.summon(); assert (b.ears.on,b.mode)==(can,'panel' if can else ''),(mode,open_)
     b.ears.on=False; b.mode='strip'; b.toggle_mic(); assert b.ears.on==can; b.ears.on=False
+# over a full-screen game: by ear, without taking the keyboard, and pressing it again sends
+h.save_settings(talk='always'); b.catch_up(); rang,shown_=[],[]; show_=b.show; b.chime=rang.append; b.playing=lambda: 77; b.tell=lambda *a: None; b.show=lambda m,focus=False: (setattr(b,'mode',m),shown_.append((m,focus)))
+b.mode=''; b.summon(); assert b.ears.on and shown_==[('strip',False)] and rang==['listening'] and b.before==77 and b.gaming() and 'over a full-screen game' in h.LOG.read_text()
+b.summon(); assert not b.ears.on and b.send_now and len(shown_)==1; b.send_now=False
+b.mode='panel'; b.summon(); assert b.ears.on and b.mode=='strip' and shown_[-1]==('strip',False); b.summon(); b.send_now=False   # even if it was open already
+b.ears.model=None; b.mode=''; b.summon(); assert not b.ears.on and rang[-1]=='no'; b.ears.model=1
+h.save_settings(talk='app'); up_[0]=False; b.catch_up(); rang.clear(); b.mode=''; b.summon(); assert rang==['no'] and not b.ears.on and 'only on while the Hands window is open' in h.LOG.read_text()   # it says why nothing happened
+h.save_settings(talk='off'); b.catch_up(); rang.clear(); b.summon(); assert not rang and not b.ears.on
+b.game=0.0; del b.playing,b.chime; b.show=show_; b.before=None; assert not b.gaming()
+# Ctrl+Alt+H reaches it twice, by two routes, and counts once. If a game hid it from one of them, the other will do
+b.heard_key=time.time(); b.pressed(1); assert b.s.ui.empty(); b.heard_key=0; b.pressed(1); assert b.s.ui.get_nowait()==('mic',None) and b.hidden; b.hidden=False; b.pressed(2); assert b.s.ui.get_nowait()==('stop',None)
 h.save_settings(talk='app'); up_[0]=True; b.mode=''; b.catch_up(); b.summon(); assert b.ears.on; up_[0]=False; b.pending=['half a']; b.catch_up(); assert not b.ears.on and not b.mode and not b.pending   # closing the window ends it, and nothing half-said is sent
 b.mode='strip'; b.catch_up(); assert b.mode=='strip'
 h.save_settings(talk='off'); e_=h.Ears(h.Shared()); seen__=[]; e_.load=lambda: seen__.append(1); threading.Thread(target=e_.work,daemon=True).start(); time.sleep(.3); assert not seen__; h.save_settings(talk='always'); time.sleep(1.2); assert seen__   # off: no speech model in memory until it's wanted
@@ -841,6 +957,7 @@ class App_:
         if k=='enter':
             t,s.typed=s.typed.removeprefix(h.ASK),''; s.did.append(('enter',t)); (s.queue if s.busy else s.got).append(t); s.hook('enter')
         elif k=='delete': s.typed=''
+    def covered(s,*a): return False
     def scan(s,n):
         s.hook('scan'); out=[I('Document','Claude',rect=(0,0,900,600)),I('Text','please send now',rect=(100,90,300,110)),I('Edit','Write your prompt to Claude',rect=(100,540,800,570)),*s.extra]
         if s.busy: out.append(I('Button','Stop response',rect=(810,540,890,570)))
@@ -891,7 +1008,7 @@ a_.type=slowly; say_=['Open Spotify.','Play some jazz.','Open Notepad.','Write a
 while time.time()-t<14 and len(a_.got)<4:
     if say_ and time.time()-t>.4*(4-len(say_)): b.pending.append(say_.pop(0))
     b.s.last_speech=time.time(); b.send_live(); time.sleep(.02)
-assert ' '.join(a_.got)=='Open Spotify. Play some jazz. Open Notepad. Write a list.' and most[0]==1 and b.ears.on and len(a_.got)>1,a_.got; h.LIVE_GAP=1.5
+assert ' '.join(a_.got)=='Open Spotify. Play some jazz. '+h.ALONGSIDE+'Open Notepad. Write a list.' and most[0]==1 and b.ears.on and len(a_.got)>1,a_.got; h.LIVE_GAP=1.5
 # Stop, at every stage of sending: nothing more is sent or pressed, and nothing is posted after "stop"
 for when in ('turn','type','ready','enter','press'):
     a_=App_(); b=sender(a_); seen_.clear(); b.turn.take(1) if when=='turn' else None; hit=[0]
@@ -981,6 +1098,71 @@ h.post(h.CONTROL,'go'); time.sleep(.2); (one,d1),(two,d2)=desk(),desk(); serving
 F.result(3); assert 'clicked Go' in G.result(3)[0] and len(G.result())==1 and 'Job m has ended' in one.call('do',J('z',op('q')))[0] and len(two.call('do',J('z',op('q'))))==1
 F,G=begin(one,'do',a1),begin(two,'do',a2); note(); one.cancel('do',a1); h.post(h.CONTROL,'stop'); assert 'by the user' in F.result(1)[0] and 'by the user' in G.result(1)[0] and one.s.stop.is_set() and two.s.stop.is_set()
 print('carrying on ok')
+SKIP_=['Calm the...', 'Calm the', 'Oh, fuck.', 'Open the', 'Um, so', 'Can you', 'Okay.', 'What the hell', 'Hmm.', 'Yeah man', 'I was at the shop yesterday and he said hi.', "He's such an idiot.", 'and then the', 'Play some', 'Hey bro', 'Oh my god', 'Can you please', 'Purple banana', 'They were playing really well', 'Right, so', 'It was so funny', "Dinner's ready", 'My mum said no']
+SEND_=['Play some jazz music.', 'Open Spotify', 'Open up Minecraft', 'Turn it on', 'Turn the volume down a bit', 'Click this', 'Close that', "What's the weather?", 'How do I change my wallpaper', 'No, the other one', 'I want to watch a MrBeast video', 'Calm the music down', 'Make it louder', 'Louder', 'The second one', 'Scroll down', 'Go back', 'Okay Claude, open up Notepad and write hello', 'Can you find my homework from yesterday', 'Actually make it blue', 'Sign in', 'Zoom in', 'Log in to my account', 'Play next', 'Message her', "Tell Sam I'm running late", 'Discord', 'Skip this song', 'Create a new world in Minecraft', 'Hello, can you open Steam', 'Pause', 'Type I was at the shop yesterday', 'write my mum said no', 'Next video', 'Full screen', 'Bigger', 'New tab', 'Volume up', 'Search for cats', "Email my teacher saying I'm ill", 'I need a picture of a dog', "It's too loud, turn it down", 'Put it on my other screen', 'Is it going to rain tomorrow', 'Set a timer for 5 minutes', 'Respawn', 'Attack the creeper', 'Start a new game', "I'd like some music", 'Louder please', 'Open the first link and', 'Turn off the lights in the', "It's not working", 'The video stopped', "That's the wrong one"]
+# what surely wasn't meant for Claude is left out, and everything else goes
+A_={'Spotify':1,'Discord':1,'Minecraft Launcher':1,'Steam':1,'Notepad':1,'Calculator':1}
+for x in SKIP_: assert h.senseless(x,A_),x
+for x in SEND_: assert not h.senseless(x,A_),(x,h.senseless(x,A_))
+for x in ('Yes','no','okay','The blue one','John Smith','Both','sure go ahead','My documents folder','tomorrow at five'): assert not h.senseless(x,A_,True),x   # it may be an answer
+for x in ('Calm the...','Oh fuck','hmm'): assert h.senseless(x,A_,True),x
+assert h.senseless('Green trees are walking over the hill today',A_,unsure=True) and not h.senseless('Green trees are walking over the hill today',A_) and not h.senseless('Open Spotify',A_,unsure=True)
+assert h.patience('Open Spotify.')<h.patience('Open Spotify')<h.patience('Calm the')
+# is it separate from what's going on? Only when that's sure
+MC_=['open minecraft and create a new world']; JZ_=['play some jazz on spotify']
+for x,e in (("What's the weather?",MC_),('Look up the football scores',MC_),('Open Discord',JZ_),('Play some jazz',MC_),('Open Notepad and write hello',MC_),('Set a timer for 5 minutes',MC_),('Watch a MrBeast video',MC_)): assert h.separate(x,e,A_),x
+for x,e in (('No, not that one',MC_),('Actually open Discord instead',JZ_),('Make it louder',JZ_),('Play some rock',JZ_),('Open Spotify and play rock',JZ_),('Watch a MrBeast video',JZ_),('Write hello',['open notepad']),('Create a new world in Minecraft',MC_),('Click the green button',MC_),('Wait, open Steam',MC_),('Open it',MC_),('Play the second one',JZ_),("When it's done open Discord",MC_),('Stop that',JZ_),('Open Discord',[])): assert not h.separate(x,e,A_),x
+# in the pop-up: it says so, nothing is sent, and saying it twice sends it
+def hears(live=False,on=True):
+    b=bar(); b.live=live; b.told=[]; b.tell=lambda t,s=6: b.told.append(t); b.listening=lambda t: None; b.gaming=lambda: False; b.crowd={}; b.pc=None; b.off=0
+    b.ears=type('E',(),{'on':on,'forget':lambda s: None})(); b.toggle_mic=lambda: (setattr(b.ears,'on',False),setattr(b,'off',b.off+1)); return b
+b=hears(); assert b.skip('Calm the...') and 'cut off' in b.told[-1] and 'Still listening' in b.told[-1] and b.ears.on and not b.skip('Calm the...')
+b=hears(); assert b.skip('Oh, fuck.') and b.ears.on and b.skip('Hmm.') and not b.ears.on and b.off==1; b=hears(True); assert b.skip('Oh, fuck.') and b.skip('Hmm.') and b.ears.on
+b=hears(); assert b.skip('Oh, fuck.') and not b.skip('Open Spotify') and b.skip('Hmm.') and b.ears.on
+b=hears(); b.claude_at=time.time(); assert not b.skip('The blue one'); b.busy_at=time.time(); assert b.skip('Purple banana')   # it can't be answering while Claude is still busy
+b=hears(True); b.live_sent=time.time(); assert not b.skip('I was at the shop yesterday') and b.skip('Um') and b.skip('Calm the')   # the next part of what you're saying
+h.save_settings(skip=False); assert not hears().skip('Calm the...'); h.save_settings(skip=True)
+assert 'Calm' not in h.LOG.read_text(encoding='utf-8')
+# an agent gets on with things while a task without one is only waiting, and neither gets the other's window
+class Both(Desk):
+    on=caret=caret_hwnd=due=None; front_=99; u=type('U',(),{'IsWindow':lambda s,x: True})()
+    def __init__(s): super().__init__(); s.wins[99]=('mine',[I('Button','Go',rect=(990,0,992,2))]); s.went=[]
+    def target(s): return super().target() if s.job else h.Window(s.front_,'mine.exe','mine','')
+    front=target
+    put_by=lambda s,state=None: 'state'
+    held=99
+    def come_back(s): s.focus(99) if s.front_!=99 else None
+    def launching(s,n): yield from Desk.launching(s,n); s.front_=s.job.windows[-1][0]; return n
+    def focus(s,x): s.front_=x; s.went.append(x)
+    def mouse(s,x,y,*a): s.ev.append((s.job.name if s.job else None,'click',x))
+h.post(h.CONTROL,'go'); time.sleep(.2); h.save_settings(screen=0); sv=serving(h.Server()); sv.turn=K(); d=Both(); sv.hands=h.Hands(d,sv.s); seen_=[]; enter_=d.enter; d.enter=lambda j,taken: (seen_.append(set(taken)),enter_(j,taken))[1]
+t=time.time(); F=begin(sv,'do',{'actions':[w(2.5),go]}); out=sv.call('do',J('b',op('y'),go)); assert time.time()-t<1.8 and 'clicked Go' in out[-1] and not F.done(),(time.time()-t,out)
+assert all(99 in s_ for s_ in seen_),seen_; assert 'clicked Go' in F.result(4)[-1] and [e for e in d.ev if e[1]=='click']==[('b','click',21),(None,'click',991)] and d.went and d.front_==99,(d.ev,d.went)
+F=begin(sv,'do',{'actions':[w(2.5),go]}); G=begin(sv,'do',J('b',w(2),go)); time.sleep(.2); d.ev.clear(); sv.halt('t'); assert 'top' in F.result(1)[-1] and 'top' in G.result(1)[-1] and not d.ev   # Stop still ends both
+h.post(h.CONTROL,'go'); time.sleep(.2); sv.s.stop.clear()
+# when an agent's window comes in front, a task that isn't an agent's still works in its own
+class Mine:
+    job=None; s=types.SimpleNamespace(apart=False,box=None); u=property(lambda s: s); fg=1; owner={}; new=set(); wait=set(); mine=set(); focused=()
+    held=None; agents=lambda s: s.mine; GetForegroundWindow=lambda s: s.fg; IsWindow=lambda s,x: x in s.wins; wins=(1,2,3)
+    pid=lambda s,x: x; ours=lambda s: set(); here=workable=lambda s,x: True; info=lambda s,x: h.Window(x,'a.exe','t','c'); all=lambda s: [s.fg,*s.wins]
+    belongs=lambda s,x,to: x==to or s.owner.get(x)==to; opening=lambda s,x: x in s.new; awaited=lambda s,x: x in s.wait; focus=lambda s,x: (setattr(s,'fg',x),setattr(s,'focused',(*s.focused,x)))
+    target,agents_own,keep,come_back=h.PC.target,h.PC.agents_own,h.PC.keep,h.PC.come_back
+for how in ('mine','new','wait'):
+    for apart in (False,True):
+        m_=Mine(); m_.s=types.SimpleNamespace(apart=apart,box=None); m_.raise_quietly=m_.focus; m_.keep(True); assert m_.held==1; setattr(m_,how,{2}); m_.fg=2; assert m_.target().hwnd==1,(how,apart); m_.keep(); assert m_.held==1
+        m_.come_back(); assert m_.fg==1 and m_.focused==(1,)
+m_=Mine(); m_.keep(True); m_.fg=2; assert m_.target().hwnd==2; m_.keep(); assert m_.held==2                        # one of its own, or yours: as before
+m_=Mine(); m_.keep(True); m_.new={3}; m_.owner={3:1}; m_.fg=3; assert m_.target().hwnd==3                          # a box it opened itself
+m_=Mine(); m_.keep(True); m_.mine={2}; m_.fg=2; m_.wins=(2,3); assert m_.target().hwnd==2                          # its window has closed
+m_=Mine(); m_.mine={1}; m_.keep(True); assert m_.held is None and m_.target().hwnd==1                              # asked to use what's in front, whoever opened it
+# the whole way there, as far as it's known, and it never goes round in circles
+h.LEARNED.unlink(missing_ok=True); H,p=app_()
+for k_,s_ in (('Play',['Singleplayer','Multiplayer']),('Singleplayer',['Create New World']),('Create New World',['Create','Play'])): h.LESSONS.add('paint.exe',h.plain(k_),k_,s_,True)
+p.show('Play','x'); out=H.describe(True); assert 'Play: Singleplayer (Create New World (Create' in out and out.count('Create New World')<3 and len(out)<1500,out
+h.LEARNED.unlink(missing_ok=True)
+for x in ('Singleplayer','Create New World','PLAY','Options...'): assert h.on_a_menu(x),x
+for x in ('<Steve> hello','Score: 40','xXSteveXx',"Dave's World",'you died today','Level 12','I am over here now lads'): assert not h.on_a_menu(x),x
+print('making sense ok')
 # the same through the real MCP library: a cancelled request really does get to Server.cancel
 def through_mcp():
     from mcp.server.fastmcp import FastMCP
@@ -1006,7 +1188,7 @@ def through_mcp():
     d,m=box; asyncio.run(talk(d,m))
 h.post(h.CONTROL,'go'); through_mcp(); print('mcp ok')
 # faster: when to send, and when to accept a looser name
-assert h.patience('Open Spotify.')<h.patience('Open the')==h.SEND_AFTER
+assert h.patience('Open Spotify.')<h.patience('and turn it down')==h.SEND_AFTER<h.patience('Open the')
 e=h.Ears(h.Shared()); e.model=1; e.load=lambda: None; e.transcribe=lambda a: 'Hi there.'; e.s.last_speech=5.0; e.s.transcribing=1; e.jobs.put((0,None,True)); threading.Thread(target=e.work,daemon=True).start(); time.sleep(.2)
 assert e.s.last_speech==5.0 and e.s.transcribing==0 and e.s.ui.get_nowait()==('heard','Hi there.')      # turning speech into text no longer restarts the wait
 f=Fake(); hd=h.Hands(f,h.Shared()); f.items=[I('Button','Play jazz',rect=(0,0,9,9))]; t=time.time(); assert hd.find('Play').name=='Play jazz' and .25<time.time()-t<.6
