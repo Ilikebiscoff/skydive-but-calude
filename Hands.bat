@@ -7400,11 +7400,10 @@ class App(Pane):
                     [("Off", False), ("On", True)], bool(now.get("skip", True)))
         self.choice(p, "Speech", "Better: 1.6 GB download, NVIDIA only.", "speech_model",
                     [("Automatic", "auto"), ("Fast", "fast"), ("Most accurate", "best")], now.get("speech_model") or "auto")
-        self.words(p, "Changes work straight away.", 9, Bar.DIM, gap=(12, 0))
 
     def choice(self, parent, title, about, key, options, now):
         """A setting: its name on the left, and a button for each choice on the right."""
-        row, buttons = self.row(parent, (4, 3)), []
+        row, buttons = self.row(parent, (3, 2)), []  # (ten of these only just fit in the window)
         pick = self.tk.Frame(row, bg=Bar.BG)
         pick.pack(side="right")
         text = self.tk.Frame(row, bg=Bar.BG)
