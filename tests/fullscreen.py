@@ -21,6 +21,12 @@ class Mic:   # no sound card here
     def __getattr__(s, n): return lambda *a, **k: None
 real = h.Ears; h.Ears = lambda s: Mic(); rang, b = [], None
 pc = h.PC(h.Shared()); u = pc.u  # before the pop-up's own, or both would set up Windows' reader at once
+real_focus, real_mouse = h.PC.focus, h.PC.mouse
+def spy(name, real):
+    def f(s, *a):
+        r = real(s, *a); print('log:', name, a[:3], 'front now', s.info(s.u.GetForegroundWindow() or 0)[1:3]); return r
+    return f
+h.PC.focus, h.PC.mouse = spy('focus', real_focus), spy('mouse', real_mouse)
 b = h.Bar(); b.alone = -999; b.chime = rang.append
 front = lambda: pc.u.GetForegroundWindow()
 def press(k): pc.key(['ctrl', 'alt'], k)
@@ -47,4 +53,4 @@ def play():
     except Exception as e: ok('no errors', False, repr(e))
     b.root.after(0, b.root.destroy)
 threading.Thread(target=play, daemon=True).start(); b.root.after(90000, b.root.destroy); b.root.mainloop()
-print(*[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Ctrl+Alt+H' in l or 'shortcuts' in l][-4:], sep='\n'); print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)
+print('LOG'); print(*['log: '+l for l in h.LOG.read_text(encoding='utf-8').splitlines()][-25:], sep='\n'); print(*[l for l in h.LOG.read_text(encoding='utf-8').splitlines() if 'Ctrl+Alt+H' in l or 'shortcuts' in l][-4:], sep='\n'); print('ALL PASSED' if not bad else f'FAILED {bad}'); os._exit(0)
