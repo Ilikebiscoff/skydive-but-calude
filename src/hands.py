@@ -2116,7 +2116,10 @@ class PC:
     def covered(self, hwnd, x, y):
         """Would a click here land in some other window than this one?"""
         under = self.u.GetAncestor(self.u.WindowFromPoint(self.w.POINT(int(x), int(y))) or 0, 2)
-        return bool(under) and under != hwnd and self.pid(under) != self.pid(hwnd) and self.pid(under) not in self.ours()
+        if not under or under == hwnd or self.pid(under) in self.ours() | {self.pid(hwnd)}:
+            return False
+        self.over_it = clean(self.info(under).exe or "Another window")
+        return True
 
     def lift(self, hwnd, on):
         """Put a window above a game that stays on top of everything, and back. An app like Claude switches itself off
@@ -5066,6 +5069,7 @@ class Bar:
                 return
         except Refused as e:
             problem = str(e)
+            log(f"not sent: {problem}")
         except Exception as e:
             log(f"send: {type(e).__name__}: {e}")
             problem = "Something went wrong."
@@ -5626,7 +5630,7 @@ def _type_into(pc, hwnd, text, wanted, ready, lifted):
     if box and not pc.answers(*box.centre):
         pc.dodge(*box.centre)
         if pc.covered(hwnd, *box.centre):  # a click would land in the game
-            raise Refused("A game is covering the Claude app.")
+            raise Refused(f"{pc.over_it} is covering the Claude app.")
         pc.mouse(*box.centre, "left", False, False, None)
         time.sleep(0.08)
     elif not box:

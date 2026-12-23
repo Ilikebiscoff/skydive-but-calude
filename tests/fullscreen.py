@@ -42,6 +42,13 @@ def play():
         press('h'); time.sleep(.8); ok('Ctrl+Alt+H is heard through Windows itself', b.ears.on, rang); ok('with a sound', rang == ['listening'], rang)
         ok('the game keeps the keyboard', front() == g and not lost.exists(), front()); ok('the strip is showing', b.mode == 'strip', b.mode)
         subprocess.run([sys.executable, 'snap.py', 'results/fullscreen.png']) if Path('snap.py').exists() else None
+        import types
+        old_scan = h.PC.scan
+        def scan(s, w):
+            r = old_scan(s, w)
+            if s.info(w).exe == 'claude.exe': print('log: scan', len(r), [(i.kind, i.name[:20]) for i in r][:9], 'style', hex(u.GetWindowLongW(w, -20)))
+            return r
+        h.PC.scan = scan
         rang.clear(); press('x'); time.sleep(.8); ok('Ctrl+Alt+X stops it', not b.ears.on and b.halted, b.ears.on)
         b.s.last_speech = time.time() + 60; press('h'); time.sleep(.6); b.pending.append('which planet is the biggest one'); press('h'); end = time.time() + 12
         if fake.exists():
