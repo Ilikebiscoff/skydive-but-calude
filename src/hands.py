@@ -85,9 +85,9 @@ BUSY = re.compile(r"\b(loading|generating|preparing|building|connecting|starting
 STILL_BUSY = re.compile(r"(\.\.\.|…|\d ?%)\W*$")
 HOLD_ON = 10                 # seconds `do` keeps its answer back while the screen is still loading, without being asked
 ALL_THERE = (4, 6)           # seconds a loaded screen has to stay the same before a name isn't coming. The second is for games
-SURE = ("a progress bar is moving", "the page is still loading", "it isn't responding", "it says it's loading",
+PAGE, EMPTY = "the page is still loading", "it's still empty"
+SURE = ("a progress bar is moving", PAGE, "it isn't responding", "it says it's loading",
         "a percentage is changing")  # the rest are only a guess, so they hold things up for half as long
-EMPTY = "it's still empty"
 OPENED = "(opened)"          # what an app shows once it's open, among the things learned about it
 CUT_IN = 5                   # seconds after the pop-up sends a message that Claude may drop what it's doing for it
 MAX_RUN = 20                 # clicks in one `names` list
@@ -591,7 +591,7 @@ class Hands:
     def finishing(self):
         """The steps are done, but is it still loading? Waiting here is quicker than Claude looking, thinking and
         asking again. Nearly always it isn't, and then this costs nothing: `describe` uses what was read here."""
-        start, first = time.time(), ""
+        start, first, page, ended = time.time(), "", None, 0.0
         while True:
             self.check_stop()
             if self.pc.menu_open() or self.questioned() or (
@@ -599,6 +599,13 @@ class Hands:
                 return
             win = self.scan()
             why, spent = self.loading(win), time.time() - start
+            now = [(i.name, i.value) for i in self.items.values() if i.kind == "Document"]
+            if why == PAGE and page is None:
+                page = now
+            elif not why and first == PAGE and page and now == page:  # it has come, but isn't on the list yet
+                ended = ended or time.time()
+                if time.time() - ended < 1.2:
+                    why = PAGE
             if not why or spent > (HOLD_ON if why in SURE else HOLD_ON / 2):
                 self.arrived = win
                 if why:  # wrong twice in a row in this app: then it's no sign of anything there
@@ -2488,16 +2495,16 @@ class PC:
             top = self.rect(hwnd)[1]
             bar = {plain(i.name) for i in items if i.kind == "Button" and i.rect[1] - top < 200}
             if "stop" in bar and "reload" not in bar:
-                return "the page is still loading"
+                return PAGE
         elif cls.startswith("Chrome_"):  # these say so on the page itself, but only once some of it has come
             page = next((i for i in items if i.kind == "Document" and i.el), None)
             try:
                 if page and "busy=true" in (page.el.GetCurrentPropertyValue(30102) or ""):
-                    return "the page is still loading"
+                    return PAGE
             except Exception:
                 pass
             if self.turning(hwnd, items):
-                return "the page is still loading"
+                return PAGE
         return "a progress bar is moving" if self.filling(hwnd) else ""
 
     def turning(self, hwnd, items):
@@ -2511,13 +2518,11 @@ class PC:
             return False
         spot = {"left": l, "top": t, "width": min(r - l, int((b - t) * 1.3)), "height": b - t}
         try:
-            pics = [self._grab(spot).convert("L")]
-            for _ in range(2):
-                time.sleep(0.05)
-                pics.append(self._grab(spot).convert("L"))
+            one = self._grab(spot).convert("L")
+            time.sleep(0.06)
+            return unlike(one, self._grab(spot).convert("L"), True) > 20
         except Exception:
             return False
-        return unlike(pics[0], pics[1], True) > 20 and unlike(pics[1], pics[2], True) > 20
 
     def filling(self, hwnd):
         """Is one of its progress bars filling up, or going round? One that stays put is a paused song or a full disk,
@@ -2537,7 +2542,7 @@ class PC:
                 moved = now if pic and look and unlike(pic, look) > 2 else moved
                 look = pic
             new[name, rect[:2]] = since, first, value, moved, look
-            found = found or now - moved < 1.2
+            found = found or now - moved < 1.2 or now - since < 0.35  # it has only just come up: does it move?
         self.bars_seen[hwnd] = new
         return found
 
@@ -4659,7 +4664,7 @@ class Bar:
 
     def place(self):
         mine = [b for b in screens() if b != self.s.box] or screens()  # your screen, not Claude's
-        if self.mode == "strip" and self.over() and len(screens()) > 1 and self.before and self.pc:  # where the game isn't
+        if self.mode == "strip" and self.gaming() and len(screens()) > 1 and self.before and self.pc:  # where the game isn't
             l, t, r, b = self.pc.rect(self.before)
             mine = [s for s in screens() if not inside(s, (l + r) // 2, (t + b) // 2)] or mine
         l, t, r, b = mine[0]
@@ -5325,7 +5330,7 @@ class Bar:
             elif kind == "sent":
                 self.before, self.claude_at = None, time.time()
                 self.tell("Sent. Claude is on it...", 20)
-                if self.over():
+                if self.gaming():
                     self.chime("sent")
             elif kind == "heard":
                 if STOP_ONLY.match(data):  # acts at once, without waiting for you to finish
@@ -5348,7 +5353,7 @@ class Bar:
                     self.ears.forget()
                 text = " ".join([text, *self.pending])
                 self.pending.clear()
-                if self.over():
+                if self.gaming():
                     self.chime("no")
                     self.show("panel")  # there when you leave the game
                 else:
@@ -5434,11 +5439,11 @@ class Bar:
             self.ears.forget()
             self.show("strip")
             self.tell("Done.", 4)
-            if self.over():
+            if self.gaming():
                 self.chime("sent")
         return False
 
-    def over(self):
+    def gaming(self):
         """Was the last thing said over a full-screen game?"""
         return time.time() - self.game < 180
 
