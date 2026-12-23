@@ -131,7 +131,7 @@ to a `do` back while it's loading, up to `HOLD_ON`, because another look and thi
 twice in a row in an app is ignored there (`doubts`). `all_there()` ends a `wait` for a name that isn't coming. `pausing()` ends a
 `wait` without a name, unless it's `exact` (a delay the user asked for); a game that can't be read has only its disk use to go by.
 `dead()` gives up early when a click changed nothing. `Server.share()` hands back a slow job while another has nothing to do.
-`tests/loading.py` checks all this on real browsers, where each page knows when it's really ready.
+`tests/loading.py` checks all this on real browsers, where each page knows when it's really ready. What was just opened may have no window yet (`PC.due`, `unopened()`): until it comes, an old window sitting still means nothing.
 
 **Over a full-screen game** (`Bar.playing()`), the pop-up may be hidden behind it and taking the keyboard can minimise it, so
 `over_game()` works by ear: `chime()` for listening, sent and no. A game that runs as administrator hides its keys from `hooks()`, so

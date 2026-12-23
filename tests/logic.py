@@ -706,6 +706,18 @@ D_=lambda n: I('Document',n,rect=(0,30,300,300))   # the browser says it's done 
 H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign','')),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)
 H,p=app_('chrome.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: setattr(p,'sign',''))); t,out=timed(H,P); assert 1.5<t<2.4,t   # the same page again
 H,p=app_('firefox.exe','x',start=('Play',D_('Old'))); p.click=lambda *a: (setattr(p,'sign',h.PAGE),later(.5,lambda: (setattr(p,'sign',''),p.show('Play'))),later(.8,lambda: p.show('Play',D_('New'),'Rest'))); t,out=timed(H,P); assert .7<t<1.5 and 'Button Rest' in out,(t,out)   # no page at all for a moment
+# what was opened has no window yet: the old one is no sign that it has loaded
+class Late_:
+    def __init__(s): s.wins,s.went,s.due=[1,2],[],(lambda x: x!=4,{1,2},time.time())
+    def all(s): return s.wins
+    def workable(s,x): return True
+    def bring_here(s,x): pass
+    def focus(s,x): s.went.append(x)
+L_=Late_(); aw_=lambda x: h.PC.unopened(L_,x); assert aw_(1) and aw_(2) and L_.due; L_.wins=[1,2,4]; assert aw_(1) and not L_.went      # somebody else's window
+L_.wins=[1,2,4,5]; assert aw_(1) and L_.went==[5] and not L_.due                                                                     # here it is: go to it, and read that
+L_=Late_(); L_.wins=[1,2,5]; assert not aw_(5) and not L_.due and not L_.went; L_=Late_(); assert not aw_(7) and not L_.due              # it's in front already, or you went elsewhere
+L_=Late_(); L_.due=(*L_.due[:2],time.time()-31); assert not aw_(1) and not L_.due                                                     # it's never coming
+H,p=app_('calc.exe','x',start=('Seven','Eight','Nine')); p.sign=h.UNOPENED; later(.8,lambda: (setattr(p,'sign',''),p.show('Example','More','Rest'))); t,out=timed(H,{'op':'url','url':'https://example.com'}); assert .7<t<2 and 'Button Rest' in out,(t,out)
 # what mustn't count: a link or a tab, a sentence, a heading that never moves, what was there already, a percentage that's only different, and one going down
 B_=h.says_busy
 for k_,n_ in (('Link','Loading docks near me'),('Tab','Loading'),('Text','How to stop Windows from updating by itself at night'),('Text','The starting line-up'),('Text','Savings'),('Document','Loading'),('Text','Now installing is easy, please read on for the whole story of how')): assert not B_(I(k_,n_)),n_
@@ -738,7 +750,7 @@ for job in (None,h.Job('a')):
     H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New')); t,out=timed(H,P,N_('Zebra')); assert .7<t<2 and 'finished loading' in out and '] Button Worlds' in out,(t,out)
     t,out=timed(H,N_('Zebra',1.5)); assert t>=1.4 and 'appeared' in out,(t,out)                                                             # it wants to wait anyway
     H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Worlds','Back','New'),_6=('Worlds','Zebra','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
-    for k_,v_ in (('sign','a progress bar is moving'),('child',True)):                                                                    # still loading, or a launcher is starting its game
+    for k_,v_ in (('sign','a progress bar is moving'),('sign',h.UNOPENED),('child',True)):                                                                    # still loading, or a launcher is starting its game
         H,p=app_(start=('Play','x')); as_job(H,p,job); setattr(p,k_,v_); after(H,p,_2=('Worlds','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out and t>1.8,(k_,t,out)
     H,p=app_(start=('Play','x')); as_job(H,p,job); after(H,p,_2=('Launching...','Back','New'),_20=('Zebra','Back','New')); t,out=timed(H,P,N_('Zebra')); assert 'found Zebra' in out,(t,out)
 h.ALL_THERE=keep_
