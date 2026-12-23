@@ -45,7 +45,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "2.19"
+VERSION = "2.20"
 UPDATE_URL = "https://raw.githubusercontent.com/Ilikebiscoff/skydive-but-calude/HEAD/Hands.bat"  # "" = off
 MARKER = "#==HANDS" + "-APP=="
 
@@ -168,6 +168,11 @@ BROWSERS = {"chrome.exe": "Google Chrome", "msedge.exe": "Microsoft Edge", "fire
             "brave.exe": "Brave", "opera.exe": "Opera", "vivaldi.exe": "Vivaldi"}  # all take --new-window
 # The What's new page, newest first. Older copies read this from the download too, so keep it to plain text.
 CHANGES = [
+    ("2.20", ["Hands knows when something has finished loading, so Claude gets the finished page instead of having to look again.",
+              "It watches for progress bars, a browser that's still loading, a percentage going up, and apps that have frozen.",
+              "If what Claude is waiting for isn't coming, it finds out a few seconds after everything else has loaded.",
+              "Ctrl+Alt+H works over full-screen games. The pop-up may be hidden, so there's a sound when it's listening and when it's sent.",
+              "In a full-screen game, Ctrl+Alt+X stops everything, in case the game hides Esc."]),
     ("2.19", ["Much less waiting: this version is all about speed.",
               "Hands learns your apps: it remembers what each button opened last time, so Claude can plan several clicks at once.",
               "Several agents at once: a click that's ready goes first, and a video playing in one window doesn't slow the others.",
@@ -250,7 +255,8 @@ the user's voice start with "Use the Hands tools:"; if one doesn't need the PC, 
 - Start with `read_screen`, or go straight to `do` if you know what to do.
 - Put as many steps as you can predict into one `do` call. Click by visible `name` when you \
 haven't seen the next screen yet; it waits for that name to appear, so don't put a `wait` before it unless it's slow to load. `do` returns what changed, \
-so you rarely need `look`.
+so you rarely need `look`. It answers once the page or app has finished loading, so don't end with a `wait` either, except by \
+`name` for something that takes much longer.
 - Plan the whole run of clicks before you start. For several in a row in one window, like buttons on a \
 calculator or boxes to tick, use one click with `names` in order: ["7", "Add", "8", "Equals"].
 - "Last time" in a result says what a button or shortcut led to before. Use it to plan the whole run and send every \
@@ -592,7 +598,7 @@ class Hands:
     def finishing(self):
         """The steps are done, but is it still loading? Waiting here is quicker than Claude looking, thinking and
         asking again. Nearly always it isn't, and then this costs nothing: `describe` uses what was read here."""
-        start, first, ended = time.time(), "", 0.0
+        start, first, ended, last = time.time(), "", 0.0, None
         while True:
             self.check_stop()
             if self.pc.menu_open() or self.questioned() or (
@@ -600,10 +606,11 @@ class Hands:
                 return
             win = self.scan()
             why, spent = self.loading(win), time.time() - start
-            if not why and first == PAGE and self.page and self.pages() == self.page:  # it has come, but isn't on the list yet
-                ended = ended or time.time()
-                if time.time() - ended < 1.2:
+            if not why and first == PAGE:  # it has come, but it may not all be on the list yet
+                now, here, ended = self.sight(win), self.pages(), ended or time.time()
+                if (now != last or self.page and (not here or here == self.page)) and time.time() - ended < 1.2:
                     why = PAGE
+                last = now
             if not why or spent > (HOLD_ON if why in SURE else HOLD_ON / 2):
                 self.arrived = win
                 if why:  # wrong twice in a row in this app: then it's no sign of anything there
